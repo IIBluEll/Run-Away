@@ -6,7 +6,16 @@ using UnityEngine.AI;
 
 namespace RunAway.Prototype
 {
-    // Uses the Hide-Seek arrival, observation, suspicion and recent-point rules with a live prediction map.
+    internal enum SEARCH_END_REASON
+    {
+        NONE,
+        DIRECT_SIGHT,
+        STRONG_NEW_CLUE,
+        CANDIDATES_EXHAUSTED,
+        TIME_EXPIRED
+    }
+
+    // Evaluates vantage points over a live motion prediction map and reports its termination reason to role FSMs.
     internal sealed class PreviewSearchBehavior
     {
         private const float MIN_COMMIT_TIME = 1.35f;
@@ -14,7 +23,7 @@ namespace RunAway.Prototype
         private const float SWITCH_RATIO = 2f;
         private const float CLEARED_SECTION_DELAY = 0.8f;
         private const float MAX_SEARCH_TIME = 16f;
-        private const int SECTION_COUNT = HeistMotionPrediction.SECTION_COUNT;
+        private const float REMAINING_TIME_MARGIN = 0.30f;
         private const int SCAN_HEADING_COUNT = 8;
         private const float COVERAGE_WEIGHT = 0.7f;
         private const float MIN_SCAN_COVERAGE = 0.02f;
@@ -25,6 +34,7 @@ namespace RunAway.Prototype
         private const float MAX_NEARBY_PATH_LENGTH = 6f;
         private const float MIN_UNCHECKED_COVERAGE = 0.035f;
         private const int MAX_NEARBY_CHECKS = 2;
+
         private readonly ChaseAIConfig CONFIG;
         private readonly ChaseAIMovement MOVEMENT;
         private readonly NavMeshAgent AGENT;
@@ -36,7 +46,7 @@ namespace RunAway.Prototype
         private readonly Vector3[] SCAN_HEADINGS = new Vector3[SCAN_HEADING_COUNT];
         private readonly float[] COVERAGE_BY_HEADING = new float[SCAN_HEADING_COUNT];
         private readonly List<Vector3> RECENTLY_VISITED_POINTS = new();
-        private readonly float[] REVISIT_AFTER = new float[SECTION_COUNT];
+        private readonly float[] REVISIT_AFTER;
         private int _section;
         private int _challenger;
         private float _nextReview;
@@ -55,8 +65,12 @@ namespace RunAway.Prototype
         private bool _suspicious;
         private bool _strongEvidence;
         private bool _checkingNearby;
+        private bool _enforceTimeLimit = true;
 
         public bool Suspicious => _suspicious;
+        public SEARCH_END_REASON LastEndReason { get; private set; } = SEARCH_END_REASON.NONE;
+        public float RemainingCommitTime => _section >= 0 ? Mathf.Max(0f, _committedUntil - Time.time) : 0f;
+
         public string Status
         {
             get
@@ -65,7 +79,7 @@ namespace RunAway.Prototype
                 {
                     return "APPROACH";
                 }
-                string area = _section >= 4 && _section < 8 ? $"HALL {_section - 3}" : $"ROOM {(char)(_section >= 8 ? 'A' + _section - 8 : 'E' + _section)}";
+                string area = PREDICTION.Topology.GetSectionName(_section);
                 if (_checkingNearby)
                 {
                     return (_scanDuration > 0f ? "LOCAL SCAN  " : "LOCAL CHECK  ") + area;
@@ -82,11 +96,11 @@ namespace RunAway.Prototype
             EYE_TRANS = eyeTrans;
             SEARCH = search;
             PREDICTION = search.MotionPrediction;
+            REVISIT_AFTER = new float[PREDICTION.SectionCount];
             for (int heading = 0; heading < SCAN_HEADING_COUNT; heading++)
             {
                 SCAN_HEADINGS[heading] = Quaternion.AngleAxis(360f * heading / SCAN_HEADING_COUNT, Vector3.up) * Vector3.forward;
             }
-            // Steering controls translation. Facing is independent, including while the agent is stopped.
             AGENT.updateRotation = false;
         }
 
@@ -121,7 +135,15 @@ namespace RunAway.Prototype
             }
         }
 
-        public void Begin(Vector3 position, Vector3 direction)
+        public void AbortForReason(SEARCH_END_REASON reason)
+        {
+            StopReactingToSight();
+            LastEndReason = reason;
+            _scanDuration = 0f;
+            _section = -1;
+        }
+
+        public void Begin(Vector3 position, Vector3 direction, bool enforceTimeLimit = true, float maxDurationSeconds = MAX_SEARCH_TIME)
         {
             _section = -1;
             _challenger = -1;
@@ -130,15 +152,16 @@ namespace RunAway.Prototype
             _checkingNearby = false;
             _nearbyChecks = 0;
             _weakLeadSince = float.PositiveInfinity;
+            _enforceTimeLimit = enforceTimeLimit;
+            LastEndReason = SEARCH_END_REASON.NONE;
             _searchStarted = Time.time;
-            _searchDeadline = Time.time + MAX_SEARCH_TIME;
+            _searchDeadline = enforceTimeLimit ? Time.time + Mathf.Max(4f, maxDurationSeconds) : float.PositiveInfinity;
             _evidenceExpires = Time.time + CONFIG.VisualEvidenceDuration;
             _nextReview = Time.time + CONFIG.VisualLoseTime;
             RECENTLY_VISITED_POINTS.Clear();
             Array.Clear(REVISIT_AFTER, 0, REVISIT_AFTER.Length);
             MOVEMENT.SetSpeed(CONFIG.EvidenceApproachSpeed);
 
-            // ChaseAIChaseBehavior's short occlusion prediction, with a last-seen fallback at walls.
             position.y = MOVEMENT.Position.y;
             Vector3 approach = position;
             if (direction != Vector3.zero && NavMesh.SamplePosition(position, out NavMeshHit origin, CONFIG.SampleRadius, MOVEMENT.AreaMask))
@@ -162,7 +185,11 @@ namespace RunAway.Prototype
             {
                 return;
             }
-            REVISIT_AFTER[HeistMotionPrediction.SectionAt(position)] = 0f;
+            int section = PREDICTION.SectionAt(position);
+            if (section >= 0 && section < REVISIT_AFTER.Length)
+            {
+                REVISIT_AFTER[section] = 0f;
+            }
             _strongEvidence = true;
             _nextReview = Time.time;
             _evidenceExpires = Mathf.Max(_evidenceExpires, Time.time + CONFIG.StrongNoiseEvidenceDuration);
@@ -170,12 +197,13 @@ namespace RunAway.Prototype
 
         public bool Tick(float deltaTime, bool hasLineOfSight)
         {
-            if (hasLineOfSight)
+            if (hasLineOfSight && _enforceTimeLimit)
             {
                 _searchDeadline = Mathf.Max(_searchDeadline, Time.time + CONFIG.VisualLoseTime);
             }
-            if (Time.time >= _searchDeadline)
+            if (_enforceTimeLimit && Time.time >= _searchDeadline)
             {
+                LastEndReason = SEARCH_END_REASON.TIME_EXPIRED;
                 return false;
             }
             if (_scanDuration > 0f && !_strongEvidence)
@@ -236,10 +264,12 @@ namespace RunAway.Prototype
                 }
                 if (_nearbyChecks >= MAX_NEARBY_CHECKS)
                 {
+                    LastEndReason = SEARCH_END_REASON.CANDIDATES_EXHAUSTED;
                     return false;
                 }
             }
-            var candidate = SelectSearchPoint();
+
+            var candidate = SelectSearchPoint(out bool rejectedByTimeBudget);
             if (_section >= 0)
             {
                 float coverage = MeasureScanCoverage(MOVEMENT.CurrentDestination, out _);
@@ -257,7 +287,7 @@ namespace RunAway.Prototype
                 REVISIT_AFTER[_section] = Time.time + (cleared ? CLEARED_SECTION_DELAY : MIN_COMMIT_TIME);
                 _section = -1;
             }
-            // The first few cells can all be visible before the prediction reaches a doorway.
+
             if (candidate.Section < 0 && Time.time - _searchStarted < MIN_COMMIT_TIME)
             {
                 return true;
@@ -266,10 +296,15 @@ namespace RunAway.Prototype
             if (!_checkingNearby && (candidate.Section < 0 || (Time.time >= _evidenceExpires && candidate.Score < 0.11f)))
             {
                 BeginNearbyChecks();
-                candidate = SelectSearchPoint();
+                candidate = SelectSearchPoint(out bool nearbyRejectedByTime);
+                rejectedByTimeBudget |= nearbyRejectedByTime;
             }
             if (candidate.Section < 0)
             {
+                if (!hasLineOfSight)
+                {
+                    LastEndReason = rejectedByTimeBudget ? SEARCH_END_REASON.TIME_EXPIRED : SEARCH_END_REASON.CANDIDATES_EXHAUSTED;
+                }
                 return hasLineOfSight;
             }
 
@@ -293,10 +328,12 @@ namespace RunAway.Prototype
 
         private bool HasDiffusePrediction()
         {
+            float sectionFocusThreshold = Mathf.Max(FOCUSED_SECTION_WEIGHT, 2.2f / Mathf.Max(1, PREDICTION.SectionCount));
             bool focused = PREDICTION.PeakWeight >= FOCUSED_CELL_WEIGHT;
-            foreach (float weight in PREDICTION.SectionWeights)
+            IReadOnlyList<float> weights = PREDICTION.SectionWeights;
+            for (int i = 0; i < weights.Count; i++)
             {
-                focused |= weight >= FOCUSED_SECTION_WEIGHT;
+                focused |= weights[i] >= sectionFocusThreshold;
             }
             if (focused || Time.time - _searchStarted < MIN_FOCUSED_SEARCH_TIME)
             {
@@ -315,10 +352,33 @@ namespace RunAway.Prototype
             MOVEMENT.SetSpeed(CONFIG.WalkSpeed);
         }
 
-        private (int Section, Vector3 Position, Vector3 Facing, float Score) SelectSearchPoint()
+        private float GetExpectedScanDuration()
         {
+            return Mathf.Max(
+                CONFIG.SearchWaitTime * CONFIG.AreaSearchActionTimeMultiplier / Mathf.Max(1, CONFIG.MinimumAngerSearchPointCount),
+                CONFIG.AreaSearchSweepAngle * 2f / Mathf.Max(1f, CONFIG.SearchRotationSpeed));
+        }
+
+        private bool HasEnoughRemainingTime(float pathLength, Vector3 facing)
+        {
+            if (!_enforceTimeLimit || float.IsPositiveInfinity(_searchDeadline))
+            {
+                return true;
+            }
+            float speed = Mathf.Max(0.5f, _checkingNearby ? CONFIG.WalkSpeed : CONFIG.EvidenceApproachSpeed);
+            float travelTime = pathLength / speed;
+            float turnTime = Vector3.Angle(MOVEMENT.Forward, facing) / Mathf.Max(30f, CONFIG.VisualSuspicionRotationSpeed);
+            float scanDuration = GetExpectedScanDuration();
+            float required = travelTime + turnTime + scanDuration + REMAINING_TIME_MARGIN;
+            return Time.time + required <= _searchDeadline;
+        }
+
+        private (int Section, Vector3 Position, Vector3 Facing, float Score) SelectSearchPoint(out bool anyRejectedByTime)
+        {
+            bool rejectedByTime = false;
             (int Section, Vector3 Position, Vector3 Facing, float Score) best = (-1, default, default, 0f);
-            for (int section = 0; section < SECTION_COUNT; section++)
+            int sectionCount = PREDICTION.SectionCount;
+            for (int section = 0; section < sectionCount; section++)
             {
                 int peakIndex = PREDICTION.SectionPeaks[section];
                 if (peakIndex < 0 || PREDICTION.SectionWeights[section] < 0.037f)
@@ -326,7 +386,8 @@ namespace RunAway.Prototype
                     continue;
                 }
                 Vector3 peak = SEARCH.Points[peakIndex];
-                Vector3 center = new(3f + section % 4 * 6f, peak.y, section < 4 ? 3f : section < 8 ? 8f : 13f);
+                Vector3 center = PREDICTION.Topology.GetSectionCenter(section);
+                center.y = peak.y;
                 Vector3 point = Vector3.MoveTowards(center, MOVEMENT.Position, 1.3f);
                 ConsiderPoint(section, point, false);
                 if ((peak - point).sqrMagnitude > 1f)
@@ -337,13 +398,14 @@ namespace RunAway.Prototype
             foreach (int index in PREDICTION.DoorwayPoints)
             {
                 Vector3 point = SEARCH.Points[index];
-                ConsiderPoint(HeistMotionPrediction.SectionAt(point), point, true);
+                ConsiderPoint(PREDICTION.SectionAt(point), point, true);
             }
+            anyRejectedByTime = rejectedByTime;
             return best;
 
             void ConsiderPoint(int section, Vector3 point, bool doorway)
             {
-                if (section == _section || Time.time < REVISIT_AFTER[section] || !NavMesh.SamplePosition(point, out NavMeshHit hit, CONFIG.SampleRadius, MOVEMENT.AreaMask) || HeistMotionPrediction.SectionAt(hit.position) != section)
+                if (section < 0 || section >= sectionCount || section == _section || Time.time < REVISIT_AFTER[section] || !NavMesh.SamplePosition(point, out NavMeshHit hit, CONFIG.SampleRadius, MOVEMENT.AreaMask) || PREDICTION.SectionAt(hit.position) != section)
                 {
                     return;
                 }
@@ -371,6 +433,11 @@ namespace RunAway.Prototype
                 float coverage = MeasureScanCoverage(point, out Vector3 facing);
                 if (_checkingNearby ? coverage < MIN_UNCHECKED_COVERAGE : coverage < MIN_SCAN_COVERAGE && PREDICTION.SectionWeights[section] < 0.037f)
                 {
+                    return;
+                }
+                if (!HasEnoughRemainingTime(length, facing))
+                {
+                    rejectedByTime = true;
                     return;
                 }
                 float score = _checkingNearby ? coverage * (doorway ? 1.25f : 1f) / (1f + length * 0.45f) : ScoreSearchPoint(section, coverage, length);
@@ -408,11 +475,11 @@ namespace RunAway.Prototype
                 Vector3 offset = SEARCH.Points[i] - eye;
                 offset.y = 0f;
                 float squaredDistance = offset.sqrMagnitude;
-                if (squaredDistance > rangeSquared || Physics.Raycast(eye, offset, Mathf.Sqrt(squaredDistance), HeistMap.OBSTACLES, QueryTriggerInteraction.Ignore))
+                if (squaredDistance > rangeSquared || (squaredDistance > 0.001f && Physics.Raycast(eye, offset, Mathf.Sqrt(squaredDistance), HeistMap.OBSTACLES, QueryTriggerInteraction.Ignore)))
                 {
                     continue;
                 }
-                Vector3 direction = offset.normalized;
+                Vector3 direction = squaredDistance > 0.0001f ? offset.normalized : Vector3.forward;
                 for (int heading = 0; heading < SCAN_HEADING_COUNT; heading++)
                 {
                     if (squaredDistance < 0.25f || Vector3.Dot(direction, SCAN_HEADINGS[heading]) >= cosine)
@@ -456,10 +523,9 @@ namespace RunAway.Prototype
                 _scanDirection = _plannedScanDirection;
             }
             _scanTime = 0f;
-            _scanDuration = Mathf.Max(CONFIG.SearchWaitTime * CONFIG.AreaSearchActionTimeMultiplier / CONFIG.MinimumAngerSearchPointCount, CONFIG.AreaSearchSweepAngle * 2f / Mathf.Max(1f, CONFIG.SearchRotationSpeed));
+            _scanDuration = GetExpectedScanDuration();
         }
 
-        // ChaseAISearchBehavior.GetAreaSearchSweepDirection: center, left, right, center.
         private void UpdateScan(float deltaTime)
         {
             if (_scanTime == 0f && Vector3.Angle(MOVEMENT.Forward, _scanDirection) > 3f)

@@ -55,6 +55,9 @@ namespace HideSeek.AI
 
     public sealed class ChaseAIPerception : MonoBehaviour
     {
+        private const float INSTANT_CONFIRM_DISTANCE = 1.65f;
+        private const float CLOSE_BOOST_DISTANCE = 3.50f;
+
         [Header("References")]
         [SerializeField] private ChaseAIConfig _config;
         [SerializeField] private Transform _eyeTransform;
@@ -76,6 +79,9 @@ namespace HideSeek.AI
         public LayerMask ObstacleMask => _obstacleMask;
         public float HorizontalSightAngle => _config.HorizontalSightAngle;
         public float SightRange => _config.SightRange;
+        public bool VisualEnabled { get; set; } = true;
+        public float HearingSensitivityMultiplier { get; set; } = 1f;
+        public float DetectionSpeedBonus { get; set; } = 1f;
         public bool IsTargetFullyHidden =>
             _targetVisibilityState != null &&
             _targetVisibilityState.IsFullyHidden;
@@ -153,6 +159,37 @@ namespace HideSeek.AI
         {
             return hidingSpot != null &&
                 hidingSpot.ContainsPlayer(_targetTransform , _targetVisibilityState);
+        }
+
+        public bool CanSeePoint(Vector3 worldPoint, float maxDistanceOverride = -1f)
+        {
+            if (!VisualEnabled || _config == null || _eyeTransform == null)
+            {
+                return false;
+            }
+            float maxRange = maxDistanceOverride > 0f ? maxDistanceOverride : _config.SightRange;
+            Vector3 offset = worldPoint - _eyeTransform.position;
+            float dist = offset.magnitude;
+            if (dist > maxRange)
+            {
+                return false;
+            }
+            if (dist <= 0.2f)
+            {
+                return true;
+            }
+            Vector3 dir = offset / dist;
+            Vector3 localDir = _eyeTransform.InverseTransformDirection(dir);
+            if (localDir.z <= 0f)
+            {
+                return false;
+            }
+            float horizAngle = Mathf.Atan2(localDir.x, localDir.z) * Mathf.Rad2Deg;
+            if (Mathf.Abs(horizAngle) > _config.HorizontalSightAngle * 0.5f)
+            {
+                return false;
+            }
+            return !Physics.Raycast(_eyeTransform.position, dir, dist, _obstacleMask, QueryTriggerInteraction.Ignore);
         }
 
         public ChaseAIVisualObservation UpdatePerception(float deltaTime)
@@ -251,7 +288,7 @@ namespace HideSeek.AI
             detectionSpeedMultiplier = 0f;
             wasVisibilityRaycastPerformed = false;
 
-            if ( _config == null || _eyeTransform == null || _targetTransform == null )
+            if ( !VisualEnabled || _config == null || _eyeTransform == null || _targetTransform == null )
             {
                 return false;
             }
@@ -333,50 +370,48 @@ namespace HideSeek.AI
             return true;
         }
 
-        private void UpdateDetectionRatio(
-            bool hasLineOfSight ,
-            float detectionSpeedMultiplier ,
-            float deltaTime)
+        private void UpdateDetectionRatio(bool hasLineOfSight, float detectionSpeedMultiplier, float deltaTime)
         {
-            if ( hasLineOfSight )
+            if (hasLineOfSight)
             {
-                float increaseAmount =
-                    deltaTime /
-                    _config.VisualConfirmTime *
-                    Mathf.Clamp01(detectionSpeedMultiplier);
-
+                if (detectionSpeedMultiplier >= 50f)
+                {
+                    _detectionRatio = 1f;
+                    return;
+                }
+                float increaseAmount = deltaTime / _config.VisualConfirmTime * Mathf.Max(0f, detectionSpeedMultiplier) * Mathf.Max(0.1f, DetectionSpeedBonus);
                 _detectionRatio = Mathf.Clamp01(_detectionRatio + increaseAmount);
-
                 return;
             }
 
             float decreaseAmount = deltaTime / _config.VisualLoseTime;
-
             _detectionRatio = Mathf.Clamp01(_detectionRatio - decreaseAmount);
         }
 
-        private float CalculateDetectionSpeedMultiplier(
-            float distanceToTarget ,
-            float horizontalAngle ,
-            float verticalAngle)
+        private float CalculateDetectionSpeedMultiplier(float distanceToTarget, float horizontalAngle, float verticalAngle)
         {
-            float distanceRatio = Mathf.Clamp01(distanceToTarget / _config.SightRange);
-            float halfHorizontalAngle = Mathf.Max(0.5f , _config.HorizontalSightAngle * 0.5f);
-            float halfVerticalAngle = Mathf.Max(0.5f , _config.VerticalSightAngle * 0.5f);
-            float horizontalPeripheralRatio = Mathf.Clamp01(Mathf.Abs(horizontalAngle) / halfHorizontalAngle);
-            float verticalPeripheralRatio = Mathf.Clamp01(Mathf.Abs(verticalAngle) / halfVerticalAngle);
-            float peripheralRatio = Mathf.Max(horizontalPeripheralRatio , verticalPeripheralRatio);
+            if (distanceToTarget <= INSTANT_CONFIRM_DISTANCE)
+            {
+                return 100f;
+            }
+            float halfHorizontalAngle = Mathf.Max(0.5f, _config.HorizontalSightAngle * 0.5f);
+            float halfVerticalAngle = Mathf.Max(0.5f, _config.VerticalSightAngle * 0.5f);
+            float peripheralRatio = Mathf.Max(Mathf.Clamp01(Mathf.Abs(horizontalAngle) / halfHorizontalAngle), Mathf.Clamp01(Mathf.Abs(verticalAngle) / halfVerticalAngle));
+            float peripheralMultiplier = Mathf.Lerp(1f, Mathf.Max(0.70f, _config.MinimumPeripheralDetectionMultiplier), peripheralRatio);
 
-            float distanceMultiplier = Mathf.Lerp(
-                1f ,
-                _config.MinimumDistanceDetectionMultiplier ,
-                distanceRatio);
-            float peripheralMultiplier = Mathf.Lerp(
-                1f ,
-                _config.MinimumPeripheralDetectionMultiplier ,
-                peripheralRatio);
-
-            return Mathf.Clamp01(distanceMultiplier * peripheralMultiplier);
+            float proximitySpeed;
+            if (distanceToTarget <= CLOSE_BOOST_DISTANCE)
+            {
+                float closeT = Mathf.Clamp01((distanceToTarget - INSTANT_CONFIRM_DISTANCE) / (CLOSE_BOOST_DISTANCE - INSTANT_CONFIRM_DISTANCE));
+                proximitySpeed = Mathf.Lerp(4.5f, 2.0f, closeT);
+            }
+            else
+            {
+                float farSpan = Mathf.Max(0.5f, _config.SightRange - CLOSE_BOOST_DISTANCE);
+                float farT = Mathf.Clamp01((distanceToTarget - CLOSE_BOOST_DISTANCE) / farSpan);
+                proximitySpeed = Mathf.Lerp(2.0f, 1.0f, farT);
+            }
+            return proximitySpeed * peripheralMultiplier;
         }
 
         private static global::IPlayerVisibilityState FindTargetVisibilityState(
@@ -440,7 +475,11 @@ namespace HideSeek.AI
 
             float attenuation = 1f - distanceRatio;
 
-            float perceivedIntensity = noiseData.Intensity * attenuation;
+            float perceivedIntensity = noiseData.Intensity * attenuation * Mathf.Max(0f, HearingSensitivityMultiplier);
+            if ( perceivedIntensity <= 0.0001f )
+            {
+                return;
+            }
 
             ChaseAIAudioObservation observation = new ChaseAIAudioObservation(noiseData, distance, perceivedIntensity);
 

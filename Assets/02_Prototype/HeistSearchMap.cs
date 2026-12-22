@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
-using HideSeek.AI;
 
 namespace RunAway.Prototype
 {
@@ -9,17 +8,23 @@ namespace RunAway.Prototype
     {
         private static readonly Vector2Int[] NEIGHBORS = { Vector2Int.up, Vector2Int.right, Vector2Int.down, Vector2Int.left };
         private readonly List<Vector3> POINTS = new();
+        private readonly int[] POINT_SECTIONS;
         private readonly int[,] LINKS;
 
+        public HeistMapTopology Topology { get; }
         public IReadOnlyList<Vector3> Points => POINTS;
         public int GetNeighbor(int point, int heading) => LINKS[point, heading];
+        public int GetPointSection(int point) => POINT_SECTIONS[point];
 
-        public HeistSearchMap()
+        public HeistSearchMap(HeistMapTopology topology = null)
         {
-            int[,] cells = new int[HeistMap.WIDTH, HeistMap.DEPTH];
-            for (int x = 0; x < HeistMap.WIDTH; x++)
+            Topology = topology ?? HeistMapTopology.CreateEightRoomPreview();
+            int width = Topology.Width;
+            int depth = Topology.Depth;
+            int[,] cells = new int[width, depth];
+            for (int x = 0; x < width; x++)
             {
-                for (int z = 0; z < HeistMap.DEPTH; z++)
+                for (int z = 0; z < depth; z++)
                 {
                     cells[x, z] = -1;
                     if (NavMesh.SamplePosition(new Vector3(x + 0.5f, 0f, z + 0.5f), out NavMeshHit hit, 0.36f, NavMesh.AllAreas))
@@ -30,10 +35,16 @@ namespace RunAway.Prototype
                 }
             }
 
-            LINKS = new int[POINTS.Count, NEIGHBORS.Length];
-            for (int x = 0; x < HeistMap.WIDTH; x++)
+            POINT_SECTIONS = new int[POINTS.Count];
+            for (int i = 0; i < POINTS.Count; i++)
             {
-                for (int z = 0; z < HeistMap.DEPTH; z++)
+                POINT_SECTIONS[i] = Topology.SectionAt(POINTS[i]);
+            }
+
+            LINKS = new int[POINTS.Count, NEIGHBORS.Length];
+            for (int x = 0; x < width; x++)
+            {
+                for (int z = 0; z < depth; z++)
                 {
                     int index = cells[x, z];
                     if (index < 0)
@@ -44,8 +55,17 @@ namespace RunAway.Prototype
                     {
                         int nextX = x + NEIGHBORS[i].x;
                         int nextZ = z + NEIGHBORS[i].y;
-                        int next = nextX >= 0 && nextX < HeistMap.WIDTH && nextZ >= 0 && nextZ < HeistMap.DEPTH ? cells[nextX, nextZ] : -1;
-                        LINKS[index, i] = next >= 0 && !NavMesh.Raycast(POINTS[index], POINTS[next], out _, NavMesh.AllAreas) ? next : -1;
+                        int next = nextX >= 0 && nextX < width && nextZ >= 0 && nextZ < depth ? cells[nextX, nextZ] : -1;
+                        bool connected = false;
+                        if (next >= 0 && !NavMesh.Raycast(POINTS[index], POINTS[next], out _, NavMesh.AllAreas))
+                        {
+                            Vector3 rayStart = POINTS[index] + Vector3.up * 0.6f;
+                            Vector3 rayEnd = POINTS[next] + Vector3.up * 0.6f;
+                            Vector3 delta = rayEnd - rayStart;
+                            float dist = delta.magnitude;
+                            connected = dist <= 0.001f || !Physics.Raycast(rayStart, delta / dist, dist, HeistMap.OBSTACLES, QueryTriggerInteraction.Ignore);
+                        }
+                        LINKS[index, i] = connected ? next : -1;
                     }
                 }
             }
@@ -60,7 +80,22 @@ namespace RunAway.Prototype
             {
                 Vector3 offset = new(POINTS[i].x - position.x, 0f, POINTS[i].z - position.z);
                 float squaredDistance = offset.sqrMagnitude;
-                if (squaredDistance < distance && !Physics.Raycast(origin, offset, Mathf.Sqrt(squaredDistance), HeistMap.OBSTACLES, QueryTriggerInteraction.Ignore))
+                if (squaredDistance < distance && (squaredDistance <= 0.01f || !Physics.Raycast(origin, offset, Mathf.Sqrt(squaredDistance), HeistMap.OBSTACLES, QueryTriggerInteraction.Ignore)))
+                {
+                    nearest = i;
+                    distance = squaredDistance;
+                }
+            }
+            if (nearest >= 0)
+            {
+                return nearest;
+            }
+            // Fallback without line-of-sight wall check when the query position sits tightly next to furniture.
+            for (int i = 0; i < POINTS.Count; i++)
+            {
+                Vector3 offset = new(POINTS[i].x - position.x, 0f, POINTS[i].z - position.z);
+                float squaredDistance = offset.sqrMagnitude;
+                if (squaredDistance < distance)
                 {
                     nearest = i;
                     distance = squaredDistance;
@@ -112,6 +147,7 @@ namespace RunAway.Prototype
         private float[] _nextWeights;
         private Vector3 _direction;
         private float _started;
+        public HeistSearchMap Map => MAP;
         public IReadOnlyList<Vector3> Points => MAP.Points;
         public IReadOnlyList<float> Weights => _weights;
         public HeistMotionPrediction MotionPrediction => MOTION_PREDICTION;
@@ -158,7 +194,7 @@ namespace RunAway.Prototype
             }
         }
 
-        public void UpdateWeights(Vector3 eye, Vector3 forward, ChaseAIConfig config, bool canClearVisiblePoints)
+        public void UpdateWeights(Vector3 eye, Vector3 forward, HideSeek.AI.ChaseAIConfig config, bool canClearVisiblePoints)
         {
             if (MOTION_PREDICTION != null)
             {
@@ -197,7 +233,7 @@ namespace RunAway.Prototype
             }
         }
 
-        public bool TryMove(ChaseAIMovement movement)
+        public bool TryMove(HideSeek.AI.ChaseAIMovement movement)
         {
             for (int attempt = 0; attempt < 4; attempt++)
             {
@@ -222,7 +258,7 @@ namespace RunAway.Prototype
                 {
                     return false;
                 }
-                if (movement.TrySetDestination(MAP.Points[best]) == CHASE_AI_MOVE_REQUEST_RESULT.ACCEPTED)
+                if (movement.TrySetDestination(MAP.Points[best]) == HideSeek.AI.CHASE_AI_MOVE_REQUEST_RESULT.ACCEPTED)
                 {
                     RETRY_TIMES[best] = Time.time + 1f;
                     return true;

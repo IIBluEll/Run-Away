@@ -13,394 +13,157 @@ namespace RunAway.Prototype
         POLICE
     }
 
-    internal enum HEIST_BEHAVIOR
+    internal sealed class SecurityCameraAI : IHeistRoleBrain
     {
-        PATROL,
-        CHASE,
-        SEARCH,
-        REPORT
+        private const float REPORT_DELAY = 0.5f;
+        private const float REBROADCAST_COOLDOWN = 4.0f;
+
+        private readonly int ACTOR_ID;
+        private readonly Transform CAMERA_TRANS;
+        private readonly float BASE_YAW;
+        private readonly HeistMapTopology TOPOLOGY;
+        private readonly PoliceDispatchSystem DISPATCH;
+        private readonly HeistDebugLogBuffer LOG_BUFFER;
+
+        private bool _lockingOn;
+        private float _reportAt;
+        private float _nextAllowedReportAt;
+        private Vector3 _sightedPosition;
+        private float _sightedTime;
+
+        public int ActorId => ACTOR_ID;
+        public HEIST_ROLE Role => HEIST_ROLE.CAMERA;
+        public string StateLabel => _lockingOn ? "REPORTING" : "SWEEP";
+        public string SubStatusLabel => _lockingOn ? $"LOCKING ({Mathf.Max(0f, _reportAt - Time.time):0.1}s)" : "SCANNING";
+        public string AlertStageLabel => _lockingOn ? "CONFIRMED" : "ACTIVE";
+        public float SuspicionValue => _lockingOn ? 100f : 0f;
+        public HeistSearch ActiveSearch => null;
+        public HeistClue LatestClue => null;
+        public UtilityDecisionGovernor DecisionGovernor => null;
+        public SEARCH_END_REASON LastSearchEndReason => SEARCH_END_REASON.NONE;
+        public string ExtraDebugLine => "0.5s delay -> Police dispatch + Guard radio alert";
+
+        public SecurityCameraAI(int actorId, Transform cameraTrans, float baseYaw, HeistMapTopology topology, PoliceDispatchSystem dispatch, HeistDebugLogBuffer logBuffer)
+        {
+            ACTOR_ID = actorId;
+            CAMERA_TRANS = cameraTrans;
+            BASE_YAW = baseYaw;
+            TOPOLOGY = topology;
+            DISPATCH = dispatch;
+            LOG_BUFFER = logBuffer;
+        }
+
+        public void Tick(ChaseAIVisualObservation observation, float deltaTime)
+        {
+            float now = Time.time;
+            if (!observation.HasLineOfSight)
+            {
+                CAMERA_TRANS.rotation = Quaternion.Euler(0f, BASE_YAW + Mathf.Sin(now * 0.85f) * 33f, 0f);
+            }
+            if (observation.State == CHASE_AI_VISUAL_STATE.CONFIRMED && now >= _nextAllowedReportAt)
+            {
+                _sightedPosition = observation.VisiblePosition;
+                _sightedTime = now;
+                if (!_lockingOn)
+                {
+                    _lockingOn = true;
+                    _reportAt = now + REPORT_DELAY;
+                    LOG_BUFFER?.Record($"CAM#{ACTOR_ID}", "SWEEP", "LOCKING", 0, "Intruder confirmed (0.5s timer)");
+                }
+            }
+            if (_lockingOn && now >= _reportAt)
+            {
+                _lockingOn = false;
+                _nextAllowedReportAt = now + REBROADCAST_COOLDOWN;
+                int section = TOPOLOGY.SectionAt(_sightedPosition);
+                DISPATCH.ReportFromCamera(ACTOR_ID, _sightedPosition, section, _sightedTime, HeistIncidentIds.NextIncidentId());
+                LOG_BUFFER?.Record($"CAM#{ACTOR_ID}", "LOCKING", "REPORTED", 0, $"Dispatched & alerted guard ({TOPOLOGY.GetSectionName(section)})");
+            }
+        }
+
+        public void OnNoiseHeard(ChaseAIAudioObservation audio)
+        {
+        }
+
+        public void OnWitnessedTargetHide(AIHidingSpot hidingSpot)
+        {
+        }
+
+        public void Dispose()
+        {
+        }
     }
 
     public sealed class HeistObserver : MonoBehaviour
     {
-        private const float RECOGNITION_TIME = 3f;
-        private const float RECOGNITION_DISTANCE = 4f;
-        private const float MOTION_SAMPLE_INTERVAL = 0.10f;
-        private const float MOTION_MEMORY_TIME = 0.8f;
-        private const float STOP_CONFIRM_TIME = 0.25f;
-        private const float STOP_SPEED_SQUARED = 0.04f;
         private ChaseAIConfig _config;
         private ChaseAIMovement _movement;
         private ChaseAIPerception _perception;
-        private ChaseAIMemory _memory;
-        private HeistSearch _search;
-        private GameObject _markerObj;
-        private Vector3[] _patrol;
-        private Vector3 _reportPosition;
+        private NavMeshAgent _agent;
+        private Transform _eyeTrans;
+        private IHeistRoleBrain _roleBrain;
         private HEIST_ROLE _role;
-        private HEIST_BEHAVIOR _behavior;
-        private Action<Vector3> _report;
-        private Action _capture;
-        private int _patrolIndex;
-        private float _nextDestination;
-        private float _nextSpread;
-        private float _searchEnds;
-        private float _reportAt;
-        private float _rest;
-        private float _baseYaw;
-        private float _nextNoise;
-        private bool _canReport = true;
-        private Vector3 _lastSeen;
-        private float _markerEnds;
-        private PreviewSearchBehavior _preview;
-        private Vector3 _motionSamplePosition;
-        private Vector3 _observedVelocity;
-        private float _motionSampleTime;
-        private float _motionEstimateTime = float.NegativeInfinity;
-        private float _observedStillTime;
-        private Vector3 _lastVisiblePosition;
-        private float _lastVisibleTime;
-        private float _recognitionEnds;
-        private bool _wasVisible;
-        private bool _followingSearchSighting;
 
-        internal HeistSearch ActiveSearch => _behavior == HEIST_BEHAVIOR.SEARCH && !_followingSearchSighting ? _search : null;
+        internal HEIST_ROLE Role => _roleBrain != null ? _roleBrain.Role : _role;
+        internal IHeistRoleBrain RoleBrain => _roleBrain;
+        internal ChaseAIConfig Config => _config;
+        internal Transform EyeTrans => _eyeTrans;
+        internal NavMeshAgent Agent => _agent;
         internal ChaseAIVisualObservation Observation => _perception.CurrentObservation;
-        internal string Status => _behavior.ToString();
-        internal string DisplayStatus
-        {
-            get
-            {
-                if (_preview?.Suspicious == true)
-                {
-                    return "SUSPICIOUS";
-                }
-                return ActiveSearch != null && _preview != null ? _preview.Status : Status;
-            }
-        }
+        internal HeistSearch ActiveSearch => _roleBrain?.ActiveSearch;
+        internal string Status => _roleBrain != null ? _roleBrain.StateLabel : string.Empty;
+        internal string DisplayStatus => _roleBrain != null ? _roleBrain.SubStatusLabel : string.Empty;
 
-        internal void Setup(HEIST_ROLE role, ChaseAIConfig config, Transform targetTrans, HeistSearchMap searchMap, Vector3[] patrol, GameObject markerObj, Action<Vector3> report, Action capture, bool useObservedMotion = false)
+        internal void SetupRoleBrain(HEIST_ROLE role, ChaseAIConfig config, Transform targetTrans, Func<ChaseAIMovement, ChaseAIPerception, NavMeshAgent, IHeistRoleBrain> brainFactory)
         {
             _role = role;
             _config = config;
-            _patrol = patrol;
-            _markerObj = markerObj;
-            _report = report;
-            _capture = capture;
-            _baseYaw = transform.eulerAngles.y;
-            _memory = new ChaseAIMemory();
-
-            Transform eyeTrans = new GameObject("Eye").transform;
-            eyeTrans.SetParent(transform, false);
-            eyeTrans.localPosition = Vector3.up * 0.78f;
+            _eyeTrans = new GameObject("Eye").transform;
+            _eyeTrans.SetParent(transform, false);
+            _eyeTrans.localPosition = Vector3.up * 0.78f;
             _perception = gameObject.AddComponent<ChaseAIPerception>();
-            _perception.ConfigurePrototype(config, eyeTrans, HeistMap.OBSTACLES, targetTrans);
+            _perception.ConfigurePrototype(config, _eyeTrans, HeistMap.OBSTACLES, targetTrans);
             if (role != HEIST_ROLE.CAMERA)
             {
-                NavMeshAgent agent = gameObject.AddComponent<NavMeshAgent>();
-                agent.radius = 0.40f;
-                agent.height = 1.4f;
+                _agent = gameObject.AddComponent<NavMeshAgent>();
+                _agent.radius = 0.40f;
+                _agent.height = 1.4f;
                 _movement = gameObject.AddComponent<ChaseAIMovement>();
                 _movement.ConfigureConfig(config);
             }
-            if (role == HEIST_ROLE.GUARD || role == HEIST_ROLE.POLICE)
+            _roleBrain = brainFactory(_movement, _perception, _agent);
+            if (role != HEIST_ROLE.CAMERA)
             {
-                _search = new HeistSearch(searchMap, useObservedMotion);
-                if (useObservedMotion)
-                {
-                    _preview = new PreviewSearchBehavior(config, _movement, GetComponent<NavMeshAgent>(), eyeTrans, _search);
-                }
-                _perception.NoiseDetected += OnNoiseDetectedActioned;
+                _perception.NoiseDetected += OnRoleBrainNoiseDetectedActioned;
             }
-        }
-
-        internal void InvestigateReport(Vector3 position)
-        {
-            BeginSearch(position, Vector3.zero);
-            _searchEnds = Time.time + 13f;
         }
 
         internal void Tick(float deltaTime)
         {
-            if (_markerObj != null && _markerObj.activeSelf && Time.time >= _markerEnds)
-            {
-                _markerObj.SetActive(false);
-            }
-
-            if (_role == HEIST_ROLE.CAMERA)
-            {
-                transform.rotation = Quaternion.Euler(0f, _baseYaw + Mathf.Sin(Time.time * 0.85f) * 33f, 0f);
-            }
-
             ChaseAIVisualObservation observation = _perception.UpdatePerception(deltaTime);
-            if (_role == HEIST_ROLE.CAMERA || _role == HEIST_ROLE.CIVILIAN)
-            {
-                UpdateWitness(observation, deltaTime);
-                return;
-            }
-
-            bool wasChasing = _behavior == HEIST_BEHAVIOR.CHASE;
-            bool searching = _behavior == HEIST_BEHAVIOR.SEARCH;
-            bool reacquired = false;
-            bool lostSearchSighting = false;
-            if (_preview != null)
-            {
-                UpdateObservedMotion(observation);
-                reacquired = searching && observation.HasLineOfSight && Time.time < _recognitionEnds && (observation.VisiblePosition - _perception.EyeTrans.position).sqrMagnitude <= RECOGNITION_DISTANCE * RECOGNITION_DISTANCE;
-                lostSearchSighting = _followingSearchSighting && !observation.HasLineOfSight;
-                _followingSearchSighting = false;
-                if (!wasChasing && !reacquired && _preview.ReactToSight(observation, deltaTime, searching))
-                {
-                    _followingSearchSighting = searching;
-                    if (searching)
-                    {
-                        _markerObj.SetActive(false);
-                    }
-                    return;
-                }
-            }
-            // A fresh sighting starts a new sequence of observed movement samples.
-            if (observation.HasLineOfSight && !wasChasing && observation.State == CHASE_AI_VISUAL_STATE.CONFIRMED)
-            {
-                _memory.Clear();
-            }
-            _memory.RecordVisualEvidence(observation, Time.time, _config.VisualEvidenceDuration, wasChasing || reacquired);
-            if (reacquired || (observation.HasLineOfSight && wasChasing) || observation.State == CHASE_AI_VISUAL_STATE.CONFIRMED)
-            {
-                if (_preview != null)
-                {
-                    _recognitionEnds = Time.time + RECOGNITION_TIME;
-                    _preview.StopReactingToSight();
-                    _movement.RotateTowardsDirection(observation.VisiblePosition - _movement.Position, _config.AngularSpeed, deltaTime);
-                }
-                UpdateChase(observation);
-                return;
-            }
-
-            if (wasChasing || lostSearchSighting)
-            {
-                Vector3 direction = _memory.LastSeenMovementDirection;
-                float? observedSpeed = null;
-                if (_preview != null)
-                {
-                    _lastSeen = _lastVisiblePosition;
-                    direction = Vector3.zero;
-                    if (Time.time - _motionEstimateTime <= MOTION_MEMORY_TIME)
-                    {
-                        observedSpeed = _observedVelocity.magnitude;
-                        direction = _observedVelocity.normalized;
-                    }
-                }
-                BeginSearch(_lastSeen, direction, observedSpeed);
-                _markerObj.transform.position = new Vector3(_lastSeen.x, 0.075f, _lastSeen.z);
-                _markerObj.SetActive(true);
-                _markerEnds = Time.time + 5f;
-            }
-
-            if (_behavior == HEIST_BEHAVIOR.SEARCH)
-            {
-                UpdateSearch(deltaTime, observation.HasLineOfSight);
-                return;
-            }
-            UpdatePatrol(deltaTime);
-            _preview?.FaceMovement(deltaTime);
+            _roleBrain?.Tick(observation, deltaTime);
         }
 
-        private void UpdateWitness(ChaseAIVisualObservation observation, float deltaTime)
+        internal void NotifyWitnessedTargetHide(AIHidingSpot hidingSpot)
         {
-            if (_canReport && observation.State == CHASE_AI_VISUAL_STATE.CONFIRMED)
+            if (hidingSpot != null && _perception != null && _perception.CurrentObservation.HasLineOfSight)
             {
-                _reportPosition = observation.VisiblePosition;
-                if (_behavior != HEIST_BEHAVIOR.REPORT)
-                {
-                    _behavior = HEIST_BEHAVIOR.REPORT;
-                    _reportAt = Time.time + (_role == HEIST_ROLE.CAMERA ? 0.5f : 2f);
-                    if (_movement != null)
-                    {
-                        _movement.SetSpeed(3.65f);
-                        _movement.TrySetDestination(_patrol[1]);
-                    }
-                }
-            }
-            if (_behavior == HEIST_BEHAVIOR.REPORT)
-            {
-                _movement?.UpdateMovement(deltaTime);
-                if (Time.time >= _reportAt)
-                {
-                    _report(_reportPosition);
-                    _behavior = HEIST_BEHAVIOR.PATROL;
-                    _canReport = false;
-                    _movement?.SetSpeed(_config.WalkSpeed);
-                }
-            }
-            else if (_role == HEIST_ROLE.CIVILIAN)
-            {
-                UpdatePatrol(deltaTime);
+                _roleBrain?.OnWitnessedTargetHide(hidingSpot);
             }
         }
 
-        private void UpdateChase(ChaseAIVisualObservation observation)
+        private void OnRoleBrainNoiseDetectedActioned(ChaseAIAudioObservation observation)
         {
-            bool enteringChase = _behavior != HEIST_BEHAVIOR.CHASE;
-            if (enteringChase)
-            {
-                _behavior = HEIST_BEHAVIOR.CHASE;
-                _nextDestination = 0f;
-            }
-            _markerObj.SetActive(false);
-            _lastSeen = _memory.VisualEvidence.Position;
-            if (observation.CanAttackTarget)
-            {
-                _capture();
-                return;
-            }
-            if (Time.time >= _nextDestination)
-            {
-                _movement.SetSpeed(_role == HEIST_ROLE.POLICE ? _config.ChaseSpeed + 0.3f : _config.ChaseSpeed);
-                Vector3 destination = _lastSeen;
-                if (_preview != null)
-                {
-                    // The preview sight target is above the NavMesh sampling radius.
-                    destination.y = _movement.Position.y;
-                }
-                if (_preview == null || enteringChase || !_movement.HasDestination || (destination - _movement.CurrentDestination).sqrMagnitude >= _config.ChaseDestinationUpdateDistance * _config.ChaseDestinationUpdateDistance)
-                {
-                    if (_movement.TrySetDestination(destination) != CHASE_AI_MOVE_REQUEST_RESULT.ACCEPTED && enteringChase && _preview != null)
-                    {
-                        _movement.Stop();
-                    }
-                }
-                _nextDestination = Time.time + _config.ChaseRepathInterval;
-            }
+            _roleBrain?.OnNoiseHeard(observation);
         }
 
-        private void UpdateObservedMotion(ChaseAIVisualObservation observation)
+        private void OnDestroy()
         {
-            if (observation.HasLineOfSight)
+            if (_perception != null)
             {
-                if (!_wasVisible)
-                {
-                    _motionSamplePosition = observation.VisiblePosition;
-                    _motionSampleTime = Time.time;
-                    _observedStillTime = 0f;
-                }
-                if (Time.time - _motionSampleTime >= MOTION_SAMPLE_INTERVAL)
-                {
-                    RecordMotionSample(observation.VisiblePosition, Time.time);
-                }
-                _lastVisiblePosition = observation.VisiblePosition;
-                _lastVisibleTime = Time.time;
+                _perception.NoiseDetected -= OnRoleBrainNoiseDetectedActioned;
             }
-            else if (_wasVisible && _lastVisibleTime - _motionSampleTime >= 0.05f)
-            {
-                RecordMotionSample(_lastVisiblePosition, _lastVisibleTime);
-            }
-            _wasVisible = observation.HasLineOfSight;
-        }
-
-        private void RecordMotionSample(Vector3 position, float sampleTime)
-        {
-            float elapsed = sampleTime - _motionSampleTime;
-            Vector3 velocity = (position - _motionSamplePosition) / elapsed;
-            velocity.y = 0f;
-            _motionSamplePosition = position;
-            _motionSampleTime = sampleTime;
-            if (velocity.sqrMagnitude < STOP_SPEED_SQUARED)
-            {
-                _observedStillTime += elapsed;
-                if (_observedStillTime < STOP_CONFIRM_TIME)
-                {
-                    return;
-                }
-                _observedVelocity = Vector3.zero;
-            }
-            else
-            {
-                _observedStillTime = 0f;
-                bool continuesMovement = sampleTime - _motionEstimateTime <= MOTION_MEMORY_TIME && Vector3.Dot(_observedVelocity, velocity) > 0f;
-                _observedVelocity = continuesMovement ? Vector3.Lerp(_observedVelocity, velocity, 0.75f) : velocity;
-            }
-            _motionEstimateTime = sampleTime;
-        }
-
-        private void BeginSearch(Vector3 position, Vector3 direction, float? observedSpeed = null)
-        {
-            _behavior = HEIST_BEHAVIOR.SEARCH;
-            _search.Begin(position, direction, observedSpeed);
-            _nextSpread = Time.time;
-            if (_preview != null)
-            {
-                _preview.Begin(position, direction);
-                return;
-            }
-            _movement.Stop();
-            _movement.SetSpeed(_config.EvidenceApproachSpeed);
-            _nextDestination = Time.time;
-            _searchEnds = Time.time + 10f;
-        }
-
-        private void UpdateSearch(float deltaTime, bool hasLineOfSight)
-        {
-            bool finished = _preview == null && Time.time >= _searchEnds;
-            if (!finished && Time.time >= _nextSpread)
-            {
-                _search.UpdateWeights(_perception.EyeTrans.position, transform.forward, _config, !hasLineOfSight);
-                _nextSpread = Time.time + (_preview != null ? 0.10f : 0.35f);
-            }
-            if (finished || (_preview != null && !_preview.Tick(deltaTime, hasLineOfSight)))
-            {
-                _movement.Stop();
-                _movement.SetSpeed(_config.WalkSpeed);
-                _behavior = HEIST_BEHAVIOR.PATROL;
-                _rest = 0f;
-                return;
-            }
-            if (_preview != null)
-            {
-                return;
-            }
-            CHASE_AI_MOVE_STATUS moveStatus = _movement.UpdateMovement(deltaTime);
-            if (Time.time >= _nextDestination)
-            {
-                if (!_search.TryMove(_movement) && moveStatus != CHASE_AI_MOVE_STATUS.MOVING)
-                {
-                    _movement.Stop();
-                    transform.Rotate(0f, 52f, 0f);
-                }
-                _nextDestination = Time.time + 1.05f;
-            }
-        }
-
-        private void UpdatePatrol(float deltaTime)
-        {
-            if (_movement.UpdateMovement(deltaTime) == CHASE_AI_MOVE_STATUS.MOVING || Time.time < _rest)
-            {
-                return;
-            }
-            _patrolIndex = (_patrolIndex + 1) % _patrol.Length;
-            _movement.SetSpeed(_role == HEIST_ROLE.CIVILIAN ? 1.3f : _config.WalkSpeed);
-            bool moved = _movement.TrySetDestination(_patrol[_patrolIndex]) == CHASE_AI_MOVE_REQUEST_RESULT.ACCEPTED;
-            _rest = Time.time + (moved && _role == HEIST_ROLE.CIVILIAN ? 3.4f : 0.7f);
-        }
-
-        private void OnNoiseDetectedActioned(ChaseAIAudioObservation observation)
-        {
-            if (_behavior == HEIST_BEHAVIOR.CHASE || Time.time < _nextNoise || observation.PerceivedIntensity < 0.18f)
-            {
-                return;
-            }
-
-            _nextNoise = Time.time + 0.55f;
-            if (_behavior == HEIST_BEHAVIOR.SEARCH)
-            {
-                _search.AddEvidence(observation.NoiseData.Position, observation.PerceivedIntensity * 0.6f);
-                _preview?.Hear(observation.NoiseData.Position, observation.PerceivedIntensity);
-                _nextDestination = Time.time;
-            }
-            else
-            {
-                BeginSearch(observation.NoiseData.Position, Vector3.zero);
-            }
+            _roleBrain?.Dispose();
         }
     }
 }

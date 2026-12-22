@@ -10,7 +10,8 @@ namespace HideSeek.AI
         GENERATOR,
         QTE_FAILURE,
         DOOR,
-        ENVIRONMENT
+        ENVIRONMENT,
+        SCREAM
     }
 
     public readonly struct NoiseData

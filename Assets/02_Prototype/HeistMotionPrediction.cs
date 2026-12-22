@@ -12,11 +12,12 @@ namespace RunAway.Prototype
         private const float CHECK_VISUAL_TIME = 2.2f;
         private const float UNOBSERVED_TRAVEL_SPEED = 3.25f;
         private const int STOPPING_TRAVEL_STEPS = 7;
-        public const int SECTION_COUNT = 12;
-        private readonly float[] SECTION_WEIGHTS = new float[SECTION_COUNT];
-        private readonly int[] SECTION_PEAKS = new int[SECTION_COUNT];
-        private readonly int[] SECTION_SIZES = new int[SECTION_COUNT];
-        private readonly int[] CHECKED_COUNTS = new int[SECTION_COUNT];
+
+        private readonly int _sectionCount;
+        private readonly float[] SECTION_WEIGHTS;
+        private readonly int[] SECTION_PEAKS;
+        private readonly int[] SECTION_SIZES;
+        private readonly int[] CHECKED_COUNTS;
         private readonly int[] SECTIONS;
         private readonly bool[] DOORWAY_OR_JUNCTION;
         private readonly float[] STOP_CHANCES;
@@ -31,6 +32,8 @@ namespace RunAway.Prototype
         private float _travelCredit;
         private int _travelSteps;
 
+        public HeistMapTopology Topology => MAP.Topology;
+        public int SectionCount => _sectionCount;
         public float? ObservedSpeed { get; private set; }
         public Vector3 ObservedDirection { get; private set; }
         public IReadOnlyList<float> LastReduced => LAST_REDUCED;
@@ -43,18 +46,18 @@ namespace RunAway.Prototype
         public IReadOnlyList<float> StoppedWeights => STOPPED_WEIGHTS;
         public float PeakWeight { get; private set; }
         public float StoppedShare { get; private set; }
-        public bool IsCleared(int section) => SECTION_SIZES[section] > 0 && CHECKED_COUNTS[section] >= SECTION_SIZES[section] * 0.8f;
+        public bool IsCleared(int section) => section >= 0 && section < _sectionCount && SECTION_SIZES[section] > 0 && CHECKED_COUNTS[section] >= SECTION_SIZES[section] * 0.8f;
 
-        public static int SectionAt(Vector3 point)
-        {
-            int column = Mathf.Clamp((int)(point.x / 6f), 0, 3);
-            int row = point.z < 6f ? 0 : point.z < 10f ? 1 : 2;
-            return row * 4 + column;
-        }
+        public int SectionAt(Vector3 point) => MAP.Topology.SectionAt(point);
 
         public HeistMotionPrediction(HeistSearchMap map)
         {
             MAP = map;
+            _sectionCount = Mathf.Max(1, map.Topology.SectionCount);
+            SECTION_WEIGHTS = new float[_sectionCount];
+            SECTION_PEAKS = new int[_sectionCount];
+            SECTION_SIZES = new int[_sectionCount];
+            CHECKED_COUNTS = new int[_sectionCount];
             LAST_VISIBLE = new float[map.Points.Count];
             LAST_REDUCED = new float[map.Points.Count];
             SECTIONS = new int[map.Points.Count];
@@ -71,9 +74,10 @@ namespace RunAway.Prototype
             int[] exitCounts = new int[MAP.Points.Count];
             for (int point = 0; point < MAP.Points.Count; point++)
             {
-                SECTIONS[point] = SectionAt(MAP.Points[point]);
+                SECTIONS[point] = MAP.GetPointSection(point);
                 SECTION_SIZES[SECTIONS[point]]++;
             }
+
             var doorwaySides = new Dictionary<(int Section, int Neighbor), List<int>>();
             for (int point = 0; point < MAP.Points.Count; point++)
             {
@@ -87,8 +91,8 @@ namespace RunAway.Prototype
                     }
                     exitCounts[point]++;
                     int neighbor = SECTIONS[next];
-                    // Adjacent hall sections are partitions of the same corridor.
-                    if (section == neighbor || (section / 4 == 1 && neighbor / 4 == 1))
+                    // Adjacent corridor sections are partitions of the same hallway, not doorways.
+                    if (section == neighbor || (MAP.Topology.IsCorridor(section) && MAP.Topology.IsCorridor(neighbor)))
                     {
                         continue;
                     }
@@ -101,13 +105,13 @@ namespace RunAway.Prototype
                     points.Add(point);
                 }
             }
+
             for (int point = 0; point < exitCounts.Length; point++)
             {
                 if (exitCounts[point] < 3 || DOORWAY_OR_JUNCTION[point])
                 {
                     continue;
                 }
-                // A narrow passage feeding into multiple routes is a junction.
                 for (int heading = 0; heading < HEADINGS.Length; heading++)
                 {
                     int next = MAP.GetNeighbor(point, heading);
@@ -118,10 +122,29 @@ namespace RunAway.Prototype
                     }
                 }
             }
+
             for (int point = 0; point < exitCounts.Length; point++)
             {
                 STOP_CHANCES[point] = DOORWAY_OR_JUNCTION[point] ? 0.14f : exitCounts[point] < HEADINGS.Length ? 0.10f : 0.025f;
             }
+
+            // Include explicit doorway anchors from the map topology when registered, falling back to detected cell clusters.
+            HashSet<int> addedDoorways = new();
+            for (int s = 0; s < MAP.Topology.Sections.Count; s++)
+            {
+                IReadOnlyList<Vector3> anchors = MAP.Topology.Sections[s].DoorwayAnchors;
+                for (int a = 0; a < anchors.Count; a++)
+                {
+                    int nearest = MAP.FindNearest(anchors[a]);
+                    if (nearest >= 0 && addedDoorways.Add(nearest))
+                    {
+                        DOORWAY_POINTS.Add(nearest);
+                        DOORWAY_OR_JUNCTION[nearest] = true;
+                        STOP_CHANCES[nearest] = 0.14f;
+                    }
+                }
+            }
+
             foreach (List<int> points in doorwaySides.Values)
             {
                 Vector3 center = Vector3.zero;
@@ -138,7 +161,10 @@ namespace RunAway.Prototype
                         closest = point;
                     }
                 }
-                DOORWAY_POINTS.Add(closest);
+                if (addedDoorways.Add(closest))
+                {
+                    DOORWAY_POINTS.Add(closest);
+                }
             }
         }
 
@@ -193,8 +219,8 @@ namespace RunAway.Prototype
 
         private void UpdateSections(float[] weights)
         {
-            Array.Clear(SECTION_WEIGHTS, 0, SECTION_COUNT);
-            Array.Clear(CHECKED_COUNTS, 0, SECTION_COUNT);
+            Array.Clear(SECTION_WEIGHTS, 0, _sectionCount);
+            Array.Clear(CHECKED_COUNTS, 0, _sectionCount);
             Array.Fill(SECTION_PEAKS, -1);
             PeakWeight = 0f;
             float remainingWeight = 0f;
@@ -241,7 +267,6 @@ namespace RunAway.Prototype
         {
             float now = Time.time;
             float plausibleSpeed = Mathf.Clamp(ObservedSpeed ?? UNOBSERVED_TRAVEL_SPEED, 1.2f, 5.4f);
-            // The graph uses one-meter cells. Carry partial travel time into the next update.
             _travelCredit += Mathf.Clamp(now - _previousTick, 0f, 0.5f) * plausibleSpeed;
             _previousTick = now;
             while (_travelCredit >= 1f)
@@ -270,7 +295,6 @@ namespace RunAway.Prototype
                     weight += _headings[start + heading];
                 }
 
-                // Recent negative evidence still matters after the guard turns away.
                 if (isVisible)
                 {
                     LAST_VISIBLE[point] = now;
@@ -281,7 +305,6 @@ namespace RunAway.Prototype
                     STOPPED_WEIGHTS[point] = 0f;
                 }
                 float sinceVisible = now - LAST_VISIBLE[point];
-                // A player can enter a cell again as soon as it leaves the guard's view.
                 float multiplier = isVisible ? 0.035f : Mathf.Lerp(0.84f, 1f, Mathf.Clamp01(sinceVisible / CHECK_MEMORY));
                 for (int heading = 0; heading < HEADINGS.Length; heading++)
                 {
@@ -359,7 +382,6 @@ namespace RunAway.Prototype
 
         private void KeepNearbyStoppedCandidates()
         {
-            // During the first few steps, some players stop. Keep that weight at the reached cell.
             for (int point = 0; point < MAP.Points.Count; point++)
             {
                 int start = point * HEADINGS.Length;

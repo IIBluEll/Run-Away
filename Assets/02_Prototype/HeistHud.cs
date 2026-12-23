@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using RunAway.AI;
+using RunAway.Showcase;
 using UnityEngine;
 
 namespace RunAway.Prototype

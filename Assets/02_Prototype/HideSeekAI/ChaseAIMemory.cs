@@ -1,4 +1,5 @@
-﻿using UnityEngine;
+using RunAway.AI;
+using UnityEngine;
 
 namespace HideSeek.AI
 {

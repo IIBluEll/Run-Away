@@ -1,5 +1,6 @@
 using System.Collections.Generic;
-using HideSeek.AI;
+using RunAway.AI;
+using RunAway.Showcase;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.InputSystem;
@@ -24,8 +25,8 @@ namespace RunAway.Prototype
         private readonly Dictionary<Color, Material> MATERIALS = new();
         private readonly List<HeistObserver> OBSERVERS = new(6);
         private readonly List<CivilianAI> CIVILIANS = new(2);
-        private readonly List<GuardAI> GUARDS = new(2);
         private readonly HeistDebugLogBuffer DEBUG_LOGS = new();
+        private readonly PlayerFootsteps FOOTSTEPS = new();
 
         private HeistMap _map;
         private HeistSearchMap _searchMap;
@@ -50,7 +51,6 @@ namespace RunAway.Prototype
         private int _seed;
         private int _value;
         private int _totalAvailableValue;
-        private float _nextFootstep;
         private string _result;
         private string _contextPrompt = string.Empty;
         private bool _detected;
@@ -81,7 +81,6 @@ namespace RunAway.Prototype
                 _map.Dispose();
                 OBSERVERS.Clear();
                 CIVILIANS.Clear();
-                GUARDS.Clear();
             }
 
             HeistIncidentIds.Reset();
@@ -93,7 +92,7 @@ namespace RunAway.Prototype
             _totalAvailableValue = 0;
             _result = string.Empty;
             _contextPrompt = string.Empty;
-            _nextFootstep = 0f;
+            FOOTSTEPS.Reset();
             _detected = false;
             _suspiciousGlance = false;
             _decoyReady = true;
@@ -108,7 +107,7 @@ namespace RunAway.Prototype
             }
 
             _map = new HeistMap(transform, seed, MATERIALS);
-            _searchMap = new HeistSearchMap(_map.Topology);
+            _searchMap = new HeistSearchMap(_map.Topology, HeistMap.OBSTACLES);
             if (_searchMap.Points.Count == 0)
             {
                 _result = "No walkable NavMesh was generated.";
@@ -147,11 +146,15 @@ namespace RunAway.Prototype
 
         private void SpawnCivilian(Vector3 position)
         {
+            if (_map.Facilities.Count == 0)
+            {
+                return;
+            }
             position = SampleSpawnPosition(position);
             int id = _nextActorId++;
             GameObject actorObj = CreateActorShell($"CIVILIAN#{id}", position, 0f, CIVILIAN_COLOR);
             HeistObserver observer = actorObj.AddComponent<HeistObserver>();
-            observer.SetupRoleBrain(HEIST_ROLE.CIVILIAN, _guardConfig, _targetTrans, (movement, perception, agent) =>
+            observer.SetupRoleBrain(HEIST_ROLE.CIVILIAN, _guardConfig, _targetTrans, HeistMap.OBSTACLES, (movement, perception, agent) =>
             {
                 CivilianAI civ = new(
                     id,
@@ -160,11 +163,10 @@ namespace RunAway.Prototype
                     movement,
                     perception,
                     agent,
-                    _map,
+                    _map.AIEnvironment,
                     _dispatch,
                     DEBUG_LOGS,
-                    _seed,
-                    OnCivilianScreamed);
+                    _seed, _map.InitialCivilianFacilityIndex, _map.SeededCivilianPersonality, _map.SeededInitialRoutineHoldSeconds);
                 CIVILIANS.Add(civ);
                 return civ;
             });
@@ -179,15 +181,15 @@ namespace RunAway.Prototype
             GameObject actorObj = CreateActorShell($"GUARD#{id}", position, 0f, GUARD_COLOR);
             GameObject markerObj = CreateLastSeenMarker();
             HeistObserver observer = actorObj.AddComponent<HeistObserver>();
-            observer.SetupRoleBrain(HEIST_ROLE.GUARD, _guardConfig, _targetTrans, (movement, perception, agent) =>
+            observer.SetupRoleBrain(HEIST_ROLE.GUARD, _guardConfig, _targetTrans, HeistMap.OBSTACLES, (movement, perception, agent) =>
             {
-                GuardAI guard = new(
+                return new GuardAI(
                     id,
                     _guardConfig,
                     movement,
                     perception,
                     agent,
-                    _map,
+                    _map.AIEnvironment,
                     _searchMap,
                     patrol,
                     _dispatch,
@@ -195,8 +197,6 @@ namespace RunAway.Prototype
                     markerObj,
                     OnCapturedActioned,
                     DEBUG_LOGS);
-                GUARDS.Add(guard);
-                return guard;
             });
             actorObj.SetActive(true);
             OBSERVERS.Add(observer);
@@ -207,7 +207,7 @@ namespace RunAway.Prototype
             int id = _nextActorId++;
             GameObject actorObj = CreateActorShell($"CAMERA#{id}", position, yaw, CAMERA_COLOR);
             HeistObserver observer = actorObj.AddComponent<HeistObserver>();
-            observer.SetupRoleBrain(HEIST_ROLE.CAMERA, _guardConfig, _targetTrans, (_, _, _) =>
+            observer.SetupRoleBrain(HEIST_ROLE.CAMERA, _guardConfig, _targetTrans, HeistMap.OBSTACLES, (_, _, _) =>
                 new SecurityCameraAI(id, actorObj.transform, yaw, _map.Topology, _dispatch, DEBUG_LOGS));
             actorObj.SetActive(true);
             OBSERVERS.Add(observer);
@@ -220,14 +220,14 @@ namespace RunAway.Prototype
             GameObject actorObj = CreateActorShell($"POLICE#{id}", position, yaw, POLICE_COLOR);
             GameObject markerObj = CreateLastSeenMarker();
             HeistObserver observer = actorObj.AddComponent<HeistObserver>();
-            observer.SetupRoleBrain(HEIST_ROLE.POLICE, _guardConfig, _targetTrans, (movement, perception, agent) =>
+            observer.SetupRoleBrain(HEIST_ROLE.POLICE, _guardConfig, _targetTrans, HeistMap.OBSTACLES, (movement, perception, agent) =>
                 new PoliceAI(
                     id,
                     _guardConfig,
                     movement,
                     perception,
                     agent,
-                    _map,
+                    _map.AIEnvironment,
                     _searchMap,
                     _dispatch,
                     _policeCoordinator,
@@ -269,14 +269,6 @@ namespace RunAway.Prototype
             _map.Cube(label, new Vector3(0f, 0.56f, 0f), new Vector3(0.66f, 0.17f, 0.68f), color, root.transform);
             _map.Cube("Facing", new Vector3(0f, 0.58f, 0.46f), new Vector3(0.20f, 0.16f, 0.29f), color, root.transform);
             return root;
-        }
-
-        private void OnCivilianScreamed(int civilianId, Vector3 screamPos, int sectionId, int incidentId)
-        {
-            for (int i = 0; i < GUARDS.Count; i++)
-            {
-                GUARDS[i].NotifyCivilianScream(civilianId, screamPos, sectionId, incidentId);
-            }
         }
 
         private void Update()
@@ -397,12 +389,8 @@ namespace RunAway.Prototype
             if (direction.sqrMagnitude > 0f)
             {
                 _playerTrans.rotation = Quaternion.LookRotation(direction);
-                if (sprint && Time.time >= _nextFootstep && (_playerTrans.position - before).sqrMagnitude > 0.00002f)
-                {
-                    NoiseProvider.Emit(new NoiseData(_playerTrans.position, 5.6f, 0.82f, NOISE_TYPE.RUN, Time.time, _playerTrans.gameObject));
-                    _nextFootstep = Time.time + 0.45f;
-                }
             }
+            FOOTSTEPS.Tick(_playerTrans.gameObject, before, sprint);
 
             if (_channelingDrawer != null)
             {

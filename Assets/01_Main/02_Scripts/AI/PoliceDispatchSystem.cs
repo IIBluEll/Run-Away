@@ -57,6 +57,7 @@ namespace RunAway.AI
         public int InitialSectionId { get; private set; } = -1;
         public Vector3 InitialPosition { get; private set; }
         public float InitialReportTime { get; private set; }
+        public string InitialSourceSummary { get; private set; } = string.Empty;
 
         public int LatestSectionId { get; private set; } = -1;
         public Vector3 LatestPosition { get; private set; }
@@ -207,6 +208,7 @@ namespace RunAway.AI
                 InitialPosition = position;
                 InitialSectionId = sectionId;
                 InitialReportTime = Time.time;
+                InitialSourceSummary = summary;
             }
 
             if (occurredTime >= LatestOccurredTime)

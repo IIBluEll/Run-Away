@@ -1,0 +1,76 @@
+newmtl navy
+Kd 0.1961 0.2824 0.4000
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl blue
+Kd 0.3490 0.4784 0.6157
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl ink
+Kd 0.1451 0.1765 0.2235
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl steel
+Kd 0.6196 0.6667 0.6510
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl ice
+Kd 0.6549 0.7843 0.8235
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl graphite
+Kd 0.2353 0.2824 0.3176
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl skinA
+Kd 0.8510 0.5961 0.4314
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl navyDark
+Kd 0.1412 0.2118 0.3059
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl sole
+Kd 0.1255 0.1529 0.1922
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl hair
+Kd 0.2902 0.2196 0.1961
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl sienna
+Kd 0.6627 0.4118 0.2627
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2

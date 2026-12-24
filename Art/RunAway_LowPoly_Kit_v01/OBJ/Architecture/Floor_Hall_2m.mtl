@@ -1,0 +1,20 @@
+newmtl graphite
+Kd 0.2353 0.2824 0.3176
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl slate
+Kd 0.3216 0.4235 0.4667
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl plasterBlue
+Kd 0.5569 0.6667 0.6588
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2

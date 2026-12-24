@@ -36,6 +36,7 @@ namespace RunAway.AI
         private readonly Vector3 _closedLocalPos;
         private readonly Vector3 _openLocalPos;
         private readonly GameObject _lootVisualObj;
+        private bool _lootVisibleToPlayer = true;
 
         public bool HasOpenDrawerAnomaly =>
             Kind == EVIDENCE_OBJECT_KIND.DRAWER &&
@@ -114,6 +115,16 @@ namespace RunAway.AI
             return LootValue;
         }
 
+        public void SetLootVisibility(bool visible)
+        {
+            if (_lootVisibleToPlayer == visible)
+            {
+                return;
+            }
+            _lootVisibleToPlayer = visible;
+            RefreshVisuals();
+        }
+
         private void RefreshVisuals()
         {
             if (_drawerLeafTrans != null)
@@ -122,7 +133,7 @@ namespace RunAway.AI
             }
             if (_lootVisualObj != null)
             {
-                bool showLoot = CurrentHasValuable && (!ValuableInsideDrawer || CurrentOpen);
+                bool showLoot = _lootVisibleToPlayer && CurrentHasValuable && (!ValuableInsideDrawer || CurrentOpen);
                 _lootVisualObj.SetActive(showLoot);
             }
         }

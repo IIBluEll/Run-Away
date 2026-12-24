@@ -51,6 +51,7 @@ namespace RunAway.AI
         private readonly List<(int SpotId, Vector3 Position, int SectionId, string Label, bool IsValuable)> ALERT_ANCHORS = new();
         private readonly Dictionary<int, float> ALERT_ANCHOR_VISITED_AT = new();
         private readonly HashSet<int> PENDING_VALUABLE_CHECKS = new();
+        private readonly bool CONFIRM_MANAGED_LOSS;
 
         private GUARD_ALERT_STAGE _alertStage = GUARD_ALERT_STAGE.NORMAL;
         private GUARD_STATE _state = GUARD_STATE.PATROL;
@@ -112,7 +113,7 @@ namespace RunAway.AI
             }
         }
 
-        public GuardAI(int actorId, ChaseAIConfig config, ChaseAIMovement movement, ChaseAIPerception perception, NavMeshAgent agent, HeistAIEnvironment map, HeistSearchMap searchMap, Vector3[] patrolRoute, PoliceDispatchSystem dispatch, IReadOnlyList<CivilianAI> civilians, GameObject lastSeenMarkerObj, Action onCapture, HeistDebugLogBuffer logBuffer)
+        public GuardAI(int actorId, ChaseAIConfig config, ChaseAIMovement movement, ChaseAIPerception perception, NavMeshAgent agent, HeistAIEnvironment map, HeistSearchMap searchMap, Vector3[] patrolRoute, PoliceDispatchSystem dispatch, IReadOnlyList<CivilianAI> civilians, GameObject lastSeenMarkerObj, Action onCapture, HeistDebugLogBuffer logBuffer, bool confirmManagedLoss = false)
         {
             ACTOR_ID = actorId;
             CONFIG = config;
@@ -125,6 +126,7 @@ namespace RunAway.AI
             CIVILIANS = civilians;
             ON_CAPTURE = onCapture;
             LOG_BUFFER = logBuffer;
+            CONFIRM_MANAGED_LOSS = confirmManagedLoss;
             CLUE_MEMORY = new NpcClueMemory(map.Topology.SectionCount);
             SEARCH = new HeistSearch(searchMap);
             PREDICTIVE_SEARCH = new PredictiveSearchBehavior(config, movement, agent, perception.EyeTrans, SEARCH);
@@ -413,10 +415,7 @@ namespace RunAway.AI
                         if (missingClue != null)
                         {
                             PENDING_VALUABLE_CHECKS.Remove(ev.ObjectId);
-                            if (gain > 0f)
-                            {
-                                ApplySuspicionGain(gain, ev.ObservePosition, ev.SectionId, ev.MissingIncidentId, now);
-                            }
+                            HandleManagedLoss(ev, gain, now);
                         }
                     }
                 }
@@ -480,6 +479,18 @@ namespace RunAway.AI
             else if (_suspicion >= 10f && _alertStage < GUARD_ALERT_STAGE.SUSPICIOUS)
             {
                 _alertStage = GUARD_ALERT_STAGE.SUSPICIOUS;
+            }
+        }
+
+        private void HandleManagedLoss(EvidenceObject evidence, float gain, float now)
+        {
+            if (CONFIRM_MANAGED_LOSS && _alertStage != GUARD_ALERT_STAGE.CONFIRMED)
+            {
+                ConfirmIntrusion(evidence.ObservePosition, Vector3.zero, evidence.SectionId, now, isDirectSight: false, evidence.MissingIncidentId, "Confirmed missing valuable");
+            }
+            else if (gain > 0f)
+            {
+                ApplySuspicionGain(gain, evidence.ObservePosition, evidence.SectionId, evidence.MissingIncidentId, now);
             }
         }
 
@@ -698,10 +709,7 @@ namespace RunAway.AI
                     if (missingClue != null)
                     {
                         missingClue.IsInvestigated = true;
-                        if (gain > 0f)
-                        {
-                            ApplySuspicionGain(gain, ev.ObservePosition, ev.SectionId, ev.MissingIncidentId, now);
-                        }
+                        HandleManagedLoss(ev, gain, now);
                     }
                 }
                 if (ev.Kind == EVIDENCE_OBJECT_KIND.DRAWER && ev.CurrentOpen != ev.BaselineOpen)

@@ -1,0 +1,34 @@
+newmtl graphite
+Kd 0.2353 0.2824 0.3176
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl white
+Kd 0.9490 0.9294 0.8824
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl trim
+Kd 0.9412 0.9059 0.8353
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl plasterBlue
+Kd 0.5569 0.6667 0.6588
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl tile
+Kd 0.7412 0.7882 0.7451
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2

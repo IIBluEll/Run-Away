@@ -7,9 +7,16 @@ namespace RunAway.Prototype
 {
     internal sealed class HeistHud_model
     {
+        public const float FOOTSTEP_PULSE_DURATION = 0.8f;
+
         public int Seed { get; set; }
         public int Value { get; set; }
         public int TotalAvailableValue { get; set; }
+        public int Cash { get; set; }
+        public int AttemptsLeft { get; set; }
+        public bool PaymentMade { get; set; }
+        public bool RunEnded { get; set; }
+        public bool Practice { get; set; }
         public bool Debug { get; set; }
         public bool Hidden { get; set; }
         public bool Detected { get; set; }
@@ -18,14 +25,18 @@ namespace RunAway.Prototype
         public bool PoliceInside { get; set; }
         public float PoliceTime { get; set; }
         public string LatestDispatchSummary { get; set; } = string.Empty;
+        public string InitialDispatchSummary { get; set; } = string.Empty;
         public string Result { get; set; }
         public string ContextPrompt { get; set; } = string.Empty;
         public float ChannelProgress { get; set; }
         public Vector3 PlayerPosition { get; set; }
+        public Queue<(Vector3 Position, float ExpiresAt)> FootstepPulses { get; } = new();
         public int SelectedObserverIndex { get; set; }
         public HeistMapTopology Topology { get; set; }
         public string LayoutSummary { get; set; } = string.Empty;
         public Vector3 EntryPosition { get; set; }
+        public bool ServiceExitFound { get; set; }
+        public Vector3 ServiceExitPosition { get; set; }
         public Vector3 PoliceEntryPosition { get; set; }
         public PoliceTeamCoordinator PoliceCoordinator { get; set; }
         public HeistDebugLogBuffer DebugLogs { get; set; }
@@ -85,6 +96,10 @@ namespace RunAway.Prototype
             }
             else
             {
+                if (string.IsNullOrEmpty(model.Result))
+                {
+                    DrawFootstepPulses(camera, model);
+                }
                 DrawObservableActorCues(camera, observers);
             }
 
@@ -117,11 +132,16 @@ namespace RunAway.Prototype
                 dispatchColor = AMBER;
             }
 
-            Fill(new Rect(16, 16, 224, 84), INK);
-            Label(new Rect(28, 22, 200, 24), "RUN AWAY", _title, TEXT);
-            string seedText = string.IsNullOrEmpty(model.LayoutSummary) ? $"SEED {model.Seed}" : $"SEED {model.Seed} · {model.LayoutSummary}";
-            Label(new Rect(28, 48, 200, 16), seedText, _caption, MUTED);
-            Label(new Rect(28, 67, 200, 18), $"Loot  ${model.Value} / ${model.TotalAvailableValue}", _body, AMBER);
+            Fill(new Rect(16, 16, 253, 108), INK);
+            Label(new Rect(28, 22, 225, 24), "RUN-AWAY", _title, TEXT);
+            string cash = model.Practice ? $"Practice take  {model.Value:N0}" : $"Secured  {model.Cash:N0}   ·   Carrying  {model.Value:N0}";
+            Label(new Rect(28, 51, 225, 18), cash, _body, AMBER);
+            string goal = model.Practice ? "Find loot and a way out" : model.PaymentMade ? "Payment delivered" : $"Short {HeistRunProgress.GOAL - model.Cash:N0}   ·   {model.AttemptsLeft} attempts left";
+            Label(new Rect(28, 77, 225, 18), goal, _caption, MUTED);
+            if (model.Debug)
+            {
+                Label(new Rect(28, 101, 225, 16), $"Seed {model.Seed}   ·   On site {model.TotalAvailableValue:N0}", _monoSmall, MUTED);
+            }
 
             Fill(new Rect(Screen.width - 216, 16, 200, 84), INK);
             Label(new Rect(Screen.width - 204, 23, 178, 22), dispatch, _body, dispatchColor);
@@ -154,8 +174,12 @@ namespace RunAway.Prototype
                 _caption,
                 TEXT);
             string secondLine = model.Debug
-                ? "R Next seed   Shift+R Replay seed   F3 Hide debug   Tab Cycle NPC   P Spawn police now"
-                : "R Next seed   Shift+R Replay seed   F3 AI Debug Inspector & Prediction Heatmap";
+                ? "Esc Withdraw   F3 Hide debug   Tab Cycle NPC   P Spawn police now"
+                : "Esc Withdraw   ·   Follow footsteps and look for the service door";
+            if (model.Practice)
+            {
+                secondLine = "Practice  ·  Open, take, close. Try Q to draw attention away, then find the service door.";
+            }
             Label(new Rect(28, Screen.height - 30, Screen.width - 56, 15), secondLine, _monoSmall, MUTED);
         }
 
@@ -166,22 +190,30 @@ namespace RunAway.Prototype
                 return;
             }
             float center = Screen.width * 0.5f;
-            float top = Screen.height * 0.5f - 54f;
-            Fill(new Rect(center - 165, top, 330, 108), INK);
-            Label(new Rect(center - 145, top + 13, 290, 32), model.Result, _title, model.Result == "EXTRACTED" ? GREEN : RED);
-            string detail = model.Result == "EXTRACTED"
-                ? $"Recovered  ${model.Value}"
-                : model.Result == "CAUGHT"
-                    ? "Arrested! Loot and equipment are lost."
-                    : "Check the prototype configuration.";
-            Label(new Rect(center - 145, top + 45, 290, 20), detail, _body, TEXT);
-            Label(new Rect(center - 145, top + 74, 290, 18), "R  Next seed     Shift + R  Replay seed", _caption, MUTED);
+            float top = Screen.height * 0.5f - 94f;
+            Fill(new Rect(center - 208, top, 416, 188), INK);
+            string result = model.Result == "EXTRACTED" ? "Extracted" : model.Result == "CAUGHT" ? "Caught" : "Withdrew";
+            Label(new Rect(center - 188, top + 14, 376, 32), result, _title, model.Result == "EXTRACTED" ? GREEN : model.Result == "CAUGHT" ? RED : AMBER);
+            string recovered = model.Result == "EXTRACTED" ? $"Recovered {model.Value:N0}" : $"Lost {model.Value:N0}   ·   Recovered 0";
+            Label(new Rect(center - 188, top + 52, 376, 22), recovered, _body, TEXT);
+            string progression = model.Practice ? "Practice complete" : model.PaymentMade ? $"Paid {HeistRunProgress.GOAL:N0}   ·   Surplus {model.Cash:N0}" : $"Secured {model.Cash:N0}   ·   Short {HeistRunProgress.GOAL - model.Cash:N0}   ·   {model.AttemptsLeft} attempts left";
+            Label(new Rect(center - 188, top + 82, 376, 22), progression, _body, AMBER);
+            string incident = string.IsNullOrEmpty(model.InitialDispatchSummary) ? "No report filed" : $"{model.InitialDispatchSummary}  →  Police {(model.PoliceInside ? "arrived" : "dispatched")}";
+            Label(new Rect(center - 188, top + 116, 376, 19), incident, _caption, MUTED);
+            Label(new Rect(center - 188, top + 151, 376, 18), model.RunEnded ? "Enter   Payment result" : "Enter   Choose next location", _caption, GREEN);
         }
 
         private void DrawRoomLabels(Camera camera, HeistHud_model model)
         {
             DrawMapLabel(camera, model.EntryPosition, "EXIT", GREEN);
-            DrawMapLabel(camera, model.PoliceEntryPosition, "POLICE", new Color(0.66f, 0.79f, 0.98f));
+            if (model.ServiceExitFound)
+            {
+                DrawMapLabel(camera, model.ServiceExitPosition, "SERVICE", GREEN);
+            }
+            if (model.Debug)
+            {
+                DrawMapLabel(camera, model.PoliceEntryPosition, "POLICE", new Color(0.66f, 0.79f, 0.98f));
+            }
             if (model.Topology == null)
             {
                 return;
@@ -196,6 +228,36 @@ namespace RunAway.Prototype
                 Vector3 labelPos = new(sec.Bounds.xMin + 0.65f, 0f, sec.Bounds.yMax - 0.62f);
                 Vector2 pt = ScreenPoint(camera, labelPos);
                 Label(new Rect(pt.x, pt.y - 8f, 128f, 16f), sec.DisplayLabel, _monoSmall, new Color(0.55f, 0.65f, 0.74f, 0.75f));
+            }
+        }
+
+        private static void DrawFootstepPulses(Camera camera, HeistHud_model model)
+        {
+            const int SEGMENTS = 24;
+            float now = Time.time;
+            foreach (var pulse in model.FootstepPulses)
+            {
+                float remaining = pulse.ExpiresAt - now;
+                if (remaining <= 0f)
+                {
+                    continue;
+                }
+
+                float opacity = Mathf.Clamp01(remaining / HeistHud_model.FOOTSTEP_PULSE_DURATION);
+                float worldRadius = Mathf.Lerp(1.05f, 0.35f, opacity);
+                Vector2 center = ScreenPoint(camera, pulse.Position);
+                Vector2 first = ScreenPoint(camera, pulse.Position + Vector3.right * worldRadius);
+                float radius = Vector2.Distance(center, first);
+                Color color = new(0.52f, 0.82f, 1f, opacity);
+                Vector2 previous = first;
+                for (int segment = 1; segment < SEGMENTS; segment++)
+                {
+                    float angle = segment * (2f * Mathf.PI / SEGMENTS);
+                    Vector2 next = center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * radius;
+                    DrawLine(previous, next, color, 3f);
+                    previous = next;
+                }
+                DrawLine(previous, first, color, 3f);
             }
         }
 

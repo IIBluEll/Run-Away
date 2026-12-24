@@ -29,6 +29,12 @@ namespace RunAway.Showcase
         private const float CORRIDOR_DOOR_WIDTH = 2.30f;
         private const float SIDE_DOOR_WIDTH = 2.10f;
         private const float DOOR_CLEARANCE_RADIUS = 1.55f;
+        private const float HOME_HALL_WIDTH = 4f;
+        private const float FIRST_HOME_HALL = 6f;
+        private const float SECOND_HOME_HALL = 10f;
+        private static readonly int[] FIRST_HOME_WING = { 12, 12 };
+        private static readonly int[] SECOND_HOME_WEST = { 8, 8 };
+        private static readonly int[] SECOND_HOME_EAST = { 5, 6, 5 };
 
         private static readonly Color FLOOR = new(0.11f, 0.15f, 0.20f);
         private static readonly Color WALL = new(0.34f, 0.43f, 0.50f);
@@ -91,6 +97,10 @@ namespace RunAway.Showcase
 
         private readonly Dictionary<Color, Material> MATERIALS;
         private readonly NavMeshSurface SURFACE;
+        private readonly HeistArt ART;
+        private readonly bool FIXED_HOME;
+        private readonly bool GUARDED_HOME;
+        private readonly List<Collider> SIGHT_BLOCKERS = new();
         private readonly List<EvidenceObject> EVIDENCE_OBJECTS = new();
         private readonly List<CivilianFacilitySpot> FACILITIES = new();
         private readonly List<AIHidingSpot> HIDING_SPOTS = new();
@@ -101,6 +111,8 @@ namespace RunAway.Showcase
         public HeistAIEnvironment AIEnvironment { get; }
         public string LayoutSummary { get; private set; }
         public Vector3 EntryPosition { get; private set; }
+        public Vector3 ServiceExitPosition { get; private set; }
+        public Transform ServiceDoorTrans { get; private set; }
         public Vector3 PoliceEntryPosition { get; private set; }
         public float PoliceEntryYaw { get; private set; }
         public Vector3 CorridorHubPosition { get; private set; }
@@ -121,9 +133,12 @@ namespace RunAway.Showcase
         public Vector3[] DemoRoute { get; private set; }
         public int UnreachableRoomCount { get; private set; }
 
-        public HeistMap(Transform parentTrans, int seed, Dictionary<Color, Material> materials)
+        public HeistMap(Transform parentTrans, int seed, Dictionary<Color, Material> materials, int homeIndex = -1, HeistArt art = null)
         {
             MATERIALS = materials;
+            ART = art;
+            FIXED_HOME = homeIndex >= 0;
+            GUARDED_HOME = homeIndex == 1;
             Root = new GameObject("House").transform;
             Root.SetParent(parentTrans, false);
             Transform geometryTrans = new GameObject("Floor plan").transform;
@@ -136,7 +151,7 @@ namespace RunAway.Showcase
             Wall(0f, WIDTH, 0f, true, geometryTrans);
             Wall(0f, WIDTH, DEPTH, true, geometryTrans);
 
-            bool verticalCorridor = random.Next(100) < 35;
+            bool verticalCorridor = FIXED_HOME ? homeIndex == 1 : random.Next(100) < 35;
             List<RoomBlueprint> rooms = new();
             List<HeistSectionInfo> sections = new();
             List<Vector3> corridorWaypoints = new();
@@ -150,10 +165,18 @@ namespace RunAway.Showcase
                 BuildHorizontalHouseStructure(geometryTrans, random, rooms, sections, corridorWaypoints);
             }
 
+            if (FIXED_HOME)
+            {
+                AddHomeExits(rooms, random, verticalCorridor);
+                LayFloor(geometryTrans, GetHomeHall(homeIndex), "Floor_Hall_2m");
+            }
             AssignRoomThemesAndPlaceProps(geometryTrans, random, rooms, sections);
 
             Cube("Extraction", EntryPosition + Vector3.up * 0.024f, new Vector3(1.9f, 0.028f, 2.1f), new Color(0.16f, 0.52f, 0.43f), Root);
-            Cube("Police entry", PoliceEntryPosition + Vector3.up * 0.024f, new Vector3(1.8f, 0.028f, 2.0f), new Color(0.22f, 0.33f, 0.53f), Root);
+            if (!FIXED_HOME)
+            {
+                Cube("Police entry", PoliceEntryPosition + Vector3.up * 0.024f, new Vector3(1.8f, 0.028f, 2.0f), new Color(0.22f, 0.33f, 0.53f), Root);
+            }
 
             SURFACE = geometryTrans.gameObject.AddComponent<NavMeshSurface>();
             SURFACE.collectObjects = CollectObjects.Children;
@@ -182,17 +205,64 @@ namespace RunAway.Showcase
             LayoutSummary = $"{(verticalCorridor ? "V-HALL" : "H-HALL")} · {rooms.Count} ROOMS";
         }
 
+        public static Rect GetHomeHall(int homeIndex)
+        {
+            return homeIndex == 0 ? new Rect(0f, FIRST_HOME_HALL, WIDTH, HOME_HALL_WIDTH) : new Rect(SECOND_HOME_HALL, 0f, HOME_HALL_WIDTH, DEPTH);
+        }
+
+        public static Rect[] GetHomeRooms(int homeIndex)
+        {
+            Rect hall = GetHomeHall(homeIndex);
+            return homeIndex == 0
+                ? new[] { new Rect(0f, 0f, FIRST_HOME_WING[0], hall.yMin), new Rect(FIRST_HOME_WING[0], 0f, FIRST_HOME_WING[1], hall.yMin), new Rect(0f, hall.yMax, FIRST_HOME_WING[0], DEPTH - hall.yMax), new Rect(FIRST_HOME_WING[0], hall.yMax, FIRST_HOME_WING[1], DEPTH - hall.yMax) }
+                : new[] { new Rect(0f, 0f, hall.xMin, SECOND_HOME_WEST[0]), new Rect(0f, SECOND_HOME_WEST[0], hall.xMin, SECOND_HOME_WEST[1]), new Rect(hall.xMax, 0f, WIDTH - hall.xMax, SECOND_HOME_EAST[0]), new Rect(hall.xMax, SECOND_HOME_EAST[0], WIDTH - hall.xMax, SECOND_HOME_EAST[1]), new Rect(hall.xMax, SECOND_HOME_EAST[0] + SECOND_HOME_EAST[1], WIDTH - hall.xMax, SECOND_HOME_EAST[2]) };
+        }
+
+        private void AddHomeExits(List<RoomBlueprint> rooms, System.Random random, bool vertical)
+        {
+            Vector3 mainDoor = vertical ? new Vector3(EntryPosition.x, 0f, 0.21f) : new Vector3(0.21f, 0f, EntryPosition.z);
+            Vector3 mainFacing = vertical ? Vector3.forward : Vector3.right;
+            ART?.Place("Entry_Door", Root, mainDoor, Quaternion.LookRotation(mainFacing), new Vector3(1.47f, 1.25f, 0.15f));
+
+            // Service access branches through an end room. The entry sits at the opposite end of the hall.
+            int wingLength = vertical ? SECOND_HOME_WEST.Length : FIRST_HOME_WING.Length;
+            RoomBlueprint room = rooms[random.Next(2) == 0 ? wingLength - 1 : rooms.Count - 1];
+            Vector3 inward = vertical ? (room.IsWingA ? Vector3.left : Vector3.right) : (room.IsWingA ? Vector3.back : Vector3.forward);
+            Vector3 wall = vertical ? new Vector3(room.IsWingA ? WIDTH : 0f, 0f, room.Center.z) : new Vector3(room.Center.x, 0f, room.IsWingA ? DEPTH : 0f);
+            ServiceExitPosition = wall + inward * 1.05f;
+            room.DOOR_OPENINGS.Add(wall);
+            ServiceDoorTrans = ART?.Place("Service_Door", Root, wall + inward * 0.21f, Quaternion.LookRotation(inward), new Vector3(1.47f, 1.25f, 0.15f));
+            ServiceDoorTrans?.gameObject.SetActive(false);
+        }
+
+        private void LayFloor(Transform parentTrans, Rect bounds, string modelName)
+        {
+            if (ART == null)
+            {
+                return;
+            }
+            for (float z = bounds.yMin; z < bounds.yMax; z += 2f)
+            {
+                for (float x = bounds.xMin; x < bounds.xMax; x += 2f)
+                {
+                    float width = Mathf.Min(2f, bounds.xMax - x);
+                    float depth = Mathf.Min(2f, bounds.yMax - z);
+                    ART.Place(modelName, parentTrans, new Vector3(x + width * 0.5f, 0f, z + depth * 0.5f), Quaternion.identity, new Vector3(width, 0.028f, depth));
+                }
+            }
+        }
+
         private void BuildHorizontalHouseStructure(Transform geometryTrans, System.Random random, List<RoomBlueprint> rooms, List<HeistSectionInfo> sections, List<Vector3> corridorWaypoints)
         {
             float[] zChoices = { 5f, 6f, 7f };
-            float corridorZ0 = zChoices[random.Next(zChoices.Length)];
+            float corridorZ0 = FIXED_HOME ? FIRST_HOME_HALL : zChoices[random.Next(zChoices.Length)];
             float corridorZ1 = corridorZ0 + 4f;
             float hallMidZ = (corridorZ0 + corridorZ1) * 0.5f;
 
-            int[] southSplits = HORIZONTAL_SPLITS[random.Next(HORIZONTAL_SPLITS.Length)];
-            int[] northSplits = HORIZONTAL_SPLITS[random.Next(HORIZONTAL_SPLITS.Length)];
+            int[] southSplits = FIXED_HOME ? FIRST_HOME_WING : HORIZONTAL_SPLITS[random.Next(HORIZONTAL_SPLITS.Length)];
+            int[] northSplits = FIXED_HOME ? FIRST_HOME_WING : HORIZONTAL_SPLITS[random.Next(HORIZONTAL_SPLITS.Length)];
             // Avoid generating 4 total rooms when both wings pick 12/12 too often; ensure varied room count 5..8.
-            if (southSplits.Length == 2 && northSplits.Length == 2 && random.Next(100) < 65)
+            if (!FIXED_HOME && southSplits.Length == 2 && northSplits.Length == 2 && random.Next(100) < 65)
             {
                 northSplits = HORIZONTAL_SPLITS[1 + random.Next(HORIZONTAL_SPLITS.Length - 1)];
             }
@@ -214,12 +284,15 @@ namespace RunAway.Showcase
             // Build side doors & optional backroom closure per wing before emitting walls.
             ConfigureWingDoorsHorizontal(southRooms, corridorZ0, isNorth: false, hallBaseId, hallStep, hallCount, random);
             ConfigureWingDoorsHorizontal(northRooms, corridorZ1, isNorth: true, hallBaseId, hallStep, hallCount, random);
-            TryMakeOneInnerBackroom(southRooms, northRooms, random);
+            if (!FIXED_HOME)
+            {
+                TryMakeOneInnerBackroom(southRooms, northRooms, random);
+            }
 
             EmitHorizontalWingWalls(geometryTrans, southRooms, corridorZ0, isNorth: false);
             EmitHorizontalWingWalls(geometryTrans, northRooms, corridorZ1, isNorth: true);
 
-            bool exitOnWest = random.Next(2) == 0;
+            bool exitOnWest = FIXED_HOME || random.Next(2) == 0;
             EntryPosition = new Vector3(exitOnWest ? 1.6f : WIDTH - 1.6f, 0f, hallMidZ);
             PoliceEntryPosition = new Vector3(exitOnWest ? WIDTH - 1.6f : 1.6f, 0f, hallMidZ);
             PoliceEntryYaw = exitOnWest ? 270f : 90f;
@@ -270,11 +343,11 @@ namespace RunAway.Showcase
                 RoomBlueprint r = wing[i];
                 float minDoorX = r.Bounds.xMin + 1.55f;
                 float maxDoorX = r.Bounds.xMax - 1.55f;
-                float doorX = minDoorX < maxDoorX ? Mathf.Lerp(minDoorX, maxDoorX, (float)random.NextDouble()) : r.Bounds.center.x;
+                float doorX = !FIXED_HOME && minDoorX < maxDoorX ? Mathf.Lerp(minDoorX, maxDoorX, (float)random.NextDouble()) : r.Bounds.center.x;
                 r.CorridorDoorCenter = new Vector3(doorX, 0f, corridorWallZ);
                 r.CorridorSectionId = hallBaseId + Mathf.Clamp((int)(doorX / hallStep), 0, hallCount - 1);
 
-                if (i + 1 < wing.Count && random.Next(100) < 62)
+                if (!FIXED_HOME && i + 1 < wing.Count && random.Next(100) < 62)
                 {
                     RoomBlueprint next = wing[i + 1];
                     float minZ = r.Bounds.yMin + 1.45f;
@@ -377,12 +450,12 @@ namespace RunAway.Showcase
         private void BuildVerticalHouseStructure(Transform geometryTrans, System.Random random, List<RoomBlueprint> rooms, List<HeistSectionInfo> sections, List<Vector3> corridorWaypoints)
         {
             float[] xChoices = { 9f, 10f, 11f };
-            float corridorX0 = xChoices[random.Next(xChoices.Length)];
+            float corridorX0 = FIXED_HOME ? SECOND_HOME_HALL : xChoices[random.Next(xChoices.Length)];
             float corridorX1 = corridorX0 + 4f;
             float hallMidX = (corridorX0 + corridorX1) * 0.5f;
 
-            int[] westSplits = VERTICAL_SPLITS[random.Next(VERTICAL_SPLITS.Length)];
-            int[] eastSplits = VERTICAL_SPLITS[random.Next(VERTICAL_SPLITS.Length)];
+            int[] westSplits = FIXED_HOME ? SECOND_HOME_WEST : VERTICAL_SPLITS[random.Next(VERTICAL_SPLITS.Length)];
+            int[] eastSplits = FIXED_HOME ? SECOND_HOME_EAST : VERTICAL_SPLITS[random.Next(VERTICAL_SPLITS.Length)];
 
             List<RoomBlueprint> westRooms = CreateVerticalWingBlueprints(westSplits, 0f, corridorX0, isEast: false, startIndex: 0, rooms);
             List<RoomBlueprint> eastRooms = CreateVerticalWingBlueprints(eastSplits, corridorX1, WIDTH, isEast: true, startIndex: rooms.Count, rooms);
@@ -400,12 +473,15 @@ namespace RunAway.Showcase
 
             ConfigureWingDoorsVertical(westRooms, corridorX0, hallBaseId, hallStep, hallCount, random);
             ConfigureWingDoorsVertical(eastRooms, corridorX1, hallBaseId, hallStep, hallCount, random);
-            TryMakeOneInnerBackroom(westRooms, eastRooms, random);
+            if (!FIXED_HOME)
+            {
+                TryMakeOneInnerBackroom(westRooms, eastRooms, random);
+            }
 
             EmitVerticalWingWalls(geometryTrans, westRooms, corridorX0);
             EmitVerticalWingWalls(geometryTrans, eastRooms, corridorX1);
 
-            bool exitOnSouth = random.Next(2) == 0;
+            bool exitOnSouth = FIXED_HOME || random.Next(2) == 0;
             EntryPosition = new Vector3(hallMidX, 0f, exitOnSouth ? 1.5f : DEPTH - 1.5f);
             PoliceEntryPosition = new Vector3(hallMidX, 0f, exitOnSouth ? DEPTH - 1.5f : 1.5f);
             PoliceEntryYaw = exitOnSouth ? 180f : 0f;
@@ -455,11 +531,11 @@ namespace RunAway.Showcase
                 RoomBlueprint r = wing[i];
                 float minDoorZ = r.Bounds.yMin + 1.55f;
                 float maxDoorZ = r.Bounds.yMax - 1.55f;
-                float doorZ = minDoorZ < maxDoorZ ? Mathf.Lerp(minDoorZ, maxDoorZ, (float)random.NextDouble()) : r.Bounds.center.y;
+                float doorZ = !FIXED_HOME && minDoorZ < maxDoorZ ? Mathf.Lerp(minDoorZ, maxDoorZ, (float)random.NextDouble()) : r.Bounds.center.y;
                 r.CorridorDoorCenter = new Vector3(corridorWallX, 0f, doorZ);
                 r.CorridorSectionId = hallBaseId + Mathf.Clamp((int)(doorZ / hallStep), 0, hallCount - 1);
 
-                if (i + 1 < wing.Count && random.Next(100) < 62)
+                if (!FIXED_HOME && i + 1 < wing.Count && random.Next(100) < 62)
                 {
                     RoomBlueprint next = wing[i + 1];
                     float minX = r.Bounds.xMin + 1.55f;
@@ -589,13 +665,19 @@ namespace RunAway.Showcase
         private void AssignRoomThemesAndPlaceProps(Transform geometryTrans, System.Random random, List<RoomBlueprint> rooms, List<HeistSectionInfo> sections)
         {
             List<ROOM_THEME> themePool = new() { ROOM_THEME.LIVING, ROOM_THEME.BEDROOM, ROOM_THEME.KITCHEN, ROOM_THEME.STUDY };
-            List<ROOM_THEME> extraThemes = new() { ROOM_THEME.VAULT, ROOM_THEME.WARDROBE, ROOM_THEME.DINING, ROOM_THEME.LOUNGE };
-            Shuffle(extraThemes, random);
+            List<ROOM_THEME> extraThemes = FIXED_HOME ? new() { ROOM_THEME.DINING } : new() { ROOM_THEME.VAULT, ROOM_THEME.WARDROBE, ROOM_THEME.DINING, ROOM_THEME.LOUNGE };
+            if (!FIXED_HOME)
+            {
+                Shuffle(extraThemes, random);
+            }
             for (int i = 0; themePool.Count < rooms.Count && i < extraThemes.Count; i++)
             {
                 themePool.Add(extraThemes[i]);
             }
-            Shuffle(themePool, random);
+            if (!FIXED_HOME)
+            {
+                Shuffle(themePool, random);
+            }
 
             Color[] carpetPalette = { new(0.15f, 0.21f, 0.28f), new(0.18f, 0.23f, 0.27f), new(0.17f, 0.20f, 0.29f), new(0.20f, 0.23f, 0.26f) };
             for (int i = 0; i < rooms.Count; i++)
@@ -606,6 +688,7 @@ namespace RunAway.Showcase
                 sections[room.SectionId] = new HeistSectionInfo(room.SectionId, room.Name, false, room.Bounds, room.Center, tag);
 
                 Cube($"{room.Name} floor", room.Center + Vector3.up * 0.008f, new Vector3(room.Bounds.width - 0.34f, 0.015f, room.Bounds.height - 0.34f), carpetPalette[i % carpetPalette.Length], geometryTrans);
+                LayFloor(geometryTrans, room.Bounds, room.Theme == ROOM_THEME.KITCHEN ? "Floor_Tile_2m" : "Floor_Timber_2m");
                 PopulateRoomByTheme(geometryTrans, random, room);
             }
 
@@ -641,10 +724,17 @@ namespace RunAway.Showcase
                 {
                     if (TryFindWallSlot(room, 1.95f, 0.58f, 1.65f, random, out Vector3 tvPos, out Vector3 tvSize, out Vector3 tvNormal, out Vector3 tvStand))
                     {
-                        BlockNavigation(Cube($"{room.Name} TV Stand", new Vector3(tvPos.x, 0.45f, tvPos.z), new Vector3(tvSize.x, 0.90f, tvSize.z), FURNITURE, geometryTrans, true));
-                        Vector3 screenSize = Mathf.Abs(tvNormal.x) > 0.5f ? new Vector3(0.08f, 0.34f, 1.45f) : new Vector3(1.45f, 0.34f, 0.08f);
-                        Cube($"{room.Name} TV Screen", new Vector3(tvPos.x, 1.00f, tvPos.z), screenSize, TV_SCREEN, Root);
+                        Transform tvTrans = PlaceProp($"{room.Name} TV Stand", "TV_Console", tvPos, tvSize, tvNormal, 0.90f, 1.22f, FURNITURE, geometryTrans);
+                        if (tvTrans == null)
+                        {
+                            Vector3 screenSize = Mathf.Abs(tvNormal.x) > 0.5f ? new Vector3(0.08f, 0.34f, 1.45f) : new Vector3(1.45f, 0.34f, 0.08f);
+                            Cube($"{room.Name} TV Screen", new Vector3(tvPos.x, 1.00f, tvPos.z), screenSize, TV_SCREEN, Root);
+                        }
                         FACILITIES.Add(new CivilianFacilitySpot(FACILITIES.Count, room.SectionId, $"{room.Name} TV", FACILITY_ACTIVITY_KIND.WATCH_TV, tvStand, -tvNormal, 0.92f));
+                    }
+                    if (FIXED_HOME && TryFindWallSlot(room, 1.8f, 0.8f, 1.1f, random, out Vector3 sofaPos, out Vector3 sofaSize, out Vector3 sofaNormal, out _))
+                    {
+                        PlaceProp($"{room.Name} Sofa", "Sofa", sofaPos, sofaSize, sofaNormal, 0.83f, 0.83f, FURNITURE, geometryTrans);
                     }
                     TryPlaceDisplayValuable(geometryTrans, room, $"{room.Name} Trophy", 160 + 40 * random.Next(3), random);
                     break;
@@ -653,10 +743,13 @@ namespace RunAway.Showcase
                 {
                     if (TryFindWallSlot(room, 1.95f, 1.75f, 1.55f, random, out Vector3 bedPos, out Vector3 bedSize, out Vector3 bedNormal, out Vector3 bedStand))
                     {
-                        BlockNavigation(Cube($"{room.Name} Bed", new Vector3(bedPos.x, 0.34f, bedPos.z), new Vector3(bedSize.x, 0.68f, bedSize.z), BED_COLOR, geometryTrans, true));
-                        Vector3 pillowOffset = -bedNormal * (Mathf.Abs(bedNormal.x) > 0.5f ? bedSize.x * 0.32f : bedSize.z * 0.32f);
-                        Vector3 pillowSize = Mathf.Abs(bedNormal.x) > 0.5f ? new Vector3(0.42f, 0.08f, 1.35f) : new Vector3(1.35f, 0.08f, 0.42f);
-                        Cube($"{room.Name} Pillow", new Vector3(bedPos.x, 0.71f, bedPos.z) + pillowOffset, pillowSize, new Color(0.82f, 0.86f, 0.92f), Root);
+                        Transform bedTrans = PlaceProp($"{room.Name} Bed", "Bed", bedPos, bedSize, bedNormal, 0.68f, 0.82f, BED_COLOR, geometryTrans);
+                        if (bedTrans == null)
+                        {
+                            Vector3 pillowOffset = -bedNormal * (Mathf.Abs(bedNormal.x) > 0.5f ? bedSize.x * 0.32f : bedSize.z * 0.32f);
+                            Vector3 pillowSize = Mathf.Abs(bedNormal.x) > 0.5f ? new Vector3(0.42f, 0.08f, 1.35f) : new Vector3(1.35f, 0.08f, 0.42f);
+                            Cube($"{room.Name} Pillow", new Vector3(bedPos.x, 0.71f, bedPos.z) + pillowOffset, pillowSize, new Color(0.82f, 0.86f, 0.92f), Root);
+                        }
                         FACILITIES.Add(new CivilianFacilitySpot(FACILITIES.Count, room.SectionId, $"{room.Name} Bed", FACILITY_ACTIVITY_KIND.SLEEP, bedStand, -bedNormal, 0.86f));
                     }
                     TryPlaceDrawer(geometryTrans, room, $"{room.Name} Dresser", hasLoot: true, 180 + 40 * random.Next(3), random);
@@ -666,9 +759,12 @@ namespace RunAway.Showcase
                 {
                     if (TryFindWallSlot(room, 2.15f, 0.75f, 1.25f, random, out Vector3 sinkPos, out Vector3 sinkSize, out Vector3 sinkNormal, out Vector3 sinkStand))
                     {
-                        BlockNavigation(Cube($"{room.Name} Sink", new Vector3(sinkPos.x, 0.50f, sinkPos.z), new Vector3(sinkSize.x, 1.0f, sinkSize.z), FURNITURE, geometryTrans, true));
-                        Vector3 basinSize = Mathf.Abs(sinkNormal.x) > 0.5f ? new Vector3(0.44f, 0.04f, 0.88f) : new Vector3(0.88f, 0.04f, 0.44f);
-                        Cube($"{room.Name} Basin", new Vector3(sinkPos.x, 1.02f, sinkPos.z), basinSize, WATER_TRIM, Root);
+                        Transform sinkTrans = PlaceProp($"{room.Name} Sink", "Kitchen_Sink", sinkPos, sinkSize, sinkNormal, 1f, 1.14f, FURNITURE, geometryTrans);
+                        if (sinkTrans == null)
+                        {
+                            Vector3 basinSize = Mathf.Abs(sinkNormal.x) > 0.5f ? new Vector3(0.44f, 0.04f, 0.88f) : new Vector3(0.88f, 0.04f, 0.44f);
+                            Cube($"{room.Name} Basin", new Vector3(sinkPos.x, 1.02f, sinkPos.z), basinSize, WATER_TRIM, Root);
+                        }
                         FACILITIES.Add(new CivilianFacilitySpot(FACILITIES.Count, room.SectionId, $"{room.Name} Sink", FACILITY_ACTIVITY_KIND.DRINK_WATER, sinkStand, -sinkNormal, 0.74f));
                     }
                     TryPlaceDrawer(geometryTrans, room, $"{room.Name} Drawer", random.Next(100) < 75, 130 + 40 * random.Next(3), random);
@@ -678,7 +774,7 @@ namespace RunAway.Showcase
                 {
                     if (TryFindWallSlot(room, 2.15f, 0.70f, 1.25f, random, out Vector3 shelfPos, out Vector3 shelfSize, out Vector3 shelfNormal, out Vector3 shelfStand))
                     {
-                        BlockNavigation(Cube($"{room.Name} Shelf", new Vector3(shelfPos.x, 0.72f, shelfPos.z), new Vector3(shelfSize.x, 1.44f, shelfSize.z), FURNITURE, geometryTrans, true));
+                        PlaceProp($"{room.Name} Shelf", "Bookcase", shelfPos, shelfSize, shelfNormal, 1.44f, 1.44f, FURNITURE, geometryTrans);
                         FACILITIES.Add(new CivilianFacilitySpot(FACILITIES.Count, room.SectionId, $"{room.Name} Study", FACILITY_ACTIVITY_KIND.MEAL_OR_TIDY, shelfStand, -shelfNormal, 0.66f));
                     }
                     TryPlaceDrawer(geometryTrans, room, $"{room.Name} Desk", hasLoot: true, 210 + 40 * random.Next(3), random);
@@ -700,7 +796,7 @@ namespace RunAway.Showcase
                 {
                     if (TryFindWallSlot(room, 1.70f, 0.90f, 1.35f, random, out Vector3 tablePos, out Vector3 tableSize, out Vector3 tableNormal, out Vector3 tableStand))
                     {
-                        BlockNavigation(Cube($"{room.Name} Table", new Vector3(tablePos.x, 0.48f, tablePos.z), new Vector3(tableSize.x, 0.96f, tableSize.z), FURNITURE, geometryTrans, true));
+                        PlaceProp($"{room.Name} Table", "Table", tablePos, tableSize, tableNormal, 0.96f, 0.86f, FURNITURE, geometryTrans);
                         FACILITIES.Add(new CivilianFacilitySpot(FACILITIES.Count, room.SectionId, $"{room.Name} Table", FACILITY_ACTIVITY_KIND.MEAL_OR_TIDY, tableStand, -tableNormal, 0.58f));
                     }
                     TryPlaceCloset(geometryTrans, room, $"{room.Name} Pantry", random);
@@ -718,14 +814,40 @@ namespace RunAway.Showcase
             }
         }
 
+        private Transform PlaceProp(string label, string modelName, Vector3 position, Vector3 footprint, Vector3 facing, float colliderHeight, float visualHeight, Color color, Transform parentTrans)
+        {
+            Vector3 center = new(position.x, colliderHeight * 0.5f, position.z);
+            GameObject obstacleObj = Cube(label, center, new Vector3(footprint.x, colliderHeight, footprint.z), color, parentTrans, true);
+            BlockNavigation(obstacleObj);
+            bool sideways = Mathf.Abs(facing.x) > 0.5f;
+            Vector3 visualSize = new(sideways ? footprint.z : footprint.x, visualHeight, sideways ? footprint.x : footprint.z);
+            Transform modelTrans = ART?.Place(modelName, parentTrans, new Vector3(position.x, 0.029f, position.z), Quaternion.LookRotation(facing), visualSize);
+            if (modelTrans != null)
+            {
+                obstacleObj.GetComponent<Renderer>().enabled = false;
+            }
+            return modelTrans;
+        }
+
         private bool TryPlaceDrawer(Transform geometryTrans, RoomBlueprint room, string label, bool hasLoot, int lootValue, System.Random random)
         {
             if (!TryFindWallSlot(room, 1.32f, 0.84f, 1.28f, random, out Vector3 bodyPos, out Vector3 bodySize, out Vector3 frontNormal, out Vector3 standPos))
             {
                 return false;
             }
-            Vector3 centeredBody = new(bodyPos.x, 0.50f, bodyPos.z);
-            BlockNavigation(Cube(label, centeredBody, new Vector3(bodySize.x, 1.0f, bodySize.z), DRAWER_WOOD, geometryTrans, true));
+            lootValue = GUARDED_HOME ? Mathf.RoundToInt(lootValue * 1.2f) : lootValue;
+            Transform dresserTrans = PlaceProp(label, "Drawer", bodyPos, bodySize, frontNormal, 1f, 1f, DRAWER_WOOD, geometryTrans);
+            Transform trayTrans = dresserTrans == null ? null : dresserTrans.Find("Slide_Tray");
+            if (trayTrans != null)
+            {
+                float depth = Mathf.Abs(frontNormal.x) > 0.5f ? bodySize.x : bodySize.z;
+                Vector3 observeTransPosition = new Vector3(bodyPos.x, 0.82f, bodyPos.z) + frontNormal * (depth * 0.5f + 0.18f);
+                Vector3 closed = trayTrans.localPosition;
+                Vector3 open = closed + Vector3.forward * (0.42f / dresserTrans.localScale.z);
+                GameObject lootVisualObj = hasLoot ? CreateLoot(label, "Gem", observeTransPosition + frontNormal * 0.13f, 0.19f) : null;
+                EVIDENCE_OBJECTS.Add(new EvidenceObject(EVIDENCE_OBJECTS.Count + 1, room.SectionId, label, EVIDENCE_OBJECT_KIND.DRAWER, observeTransPosition, standPos, baselineOpen: false, hasValuable: hasLoot, lootValue: lootValue, lootVisualObj: lootVisualObj, drawerLeafTrans: trayTrans, closedLocalPos: closed, openLocalPos: open));
+                return true;
+            }
 
             Vector3 leafSize = new(Mathf.Abs(frontNormal.x) > 0.5f ? bodySize.x * 0.55f : bodySize.x * 0.78f, 0.24f, Mathf.Abs(frontNormal.z) > 0.5f ? bodySize.z * 0.55f : bodySize.z * 0.78f);
             GameObject leafParentObj = new($"{label} Leaf Pivot");
@@ -752,16 +874,29 @@ namespace RunAway.Showcase
 
         private bool TryPlaceDisplayValuable(Transform geometryTrans, RoomBlueprint room, string label, int lootValue, System.Random random)
         {
-            if (!TryFindWallSlot(room, 0.82f, 0.82f, 1.25f, random, out Vector3 pos, out Vector3 size, out _, out Vector3 standPos))
+            if (!TryFindWallSlot(room, 0.82f, 0.82f, 1.25f, random, out Vector3 pos, out Vector3 size, out Vector3 frontNormal, out Vector3 standPos))
             {
                 return false;
             }
-            BlockNavigation(Cube($"{label} Pedestal", new Vector3(pos.x, 0.44f, pos.z), new Vector3(size.x, 0.88f, size.z), FURNITURE, geometryTrans, true));
+            lootValue = GUARDED_HOME ? Mathf.RoundToInt(lootValue * 1.2f) : lootValue;
+            PlaceProp($"{label} Pedestal", "Display_Stand", pos, size, frontNormal, 0.88f, 0.88f, FURNITURE, geometryTrans);
             Vector3 gemPos = new(pos.x, 1.06f, pos.z);
-            GameObject lootObj = Cube(label, gemPos, new Vector3(0.46f, 0.34f, 0.46f), GOLD, Root);
-            lootObj.transform.rotation = Quaternion.Euler(0f, 45f, 0f);
+            GameObject lootObj = CreateLoot(label, label.EndsWith("Trophy", StringComparison.Ordinal) ? "Trophy" : "Gem", gemPos, 0.34f);
             EVIDENCE_OBJECTS.Add(new EvidenceObject(EVIDENCE_OBJECTS.Count + 1, room.SectionId, label, EVIDENCE_OBJECT_KIND.VALUABLE_DISPLAY, gemPos, standPos, baselineOpen: false, hasValuable: true, lootValue: lootValue, lootVisualObj: lootObj));
             return true;
+        }
+
+        private GameObject CreateLoot(string label, string modelName, Vector3 center, float height)
+        {
+            Quaternion rotation = Quaternion.Euler(0f, 45f, 0f);
+            Transform artTrans = ART?.Place(modelName, Root, center - Vector3.up * (height * 0.5f), rotation, new Vector3(height * 1.2f, height, height * 0.9f));
+            if (artTrans != null)
+            {
+                return artTrans.gameObject;
+            }
+            GameObject lootObj = Cube(label, center, new Vector3(0.46f, height, 0.46f), GOLD, Root);
+            lootObj.transform.rotation = rotation;
+            return lootObj;
         }
 
         private bool TryPlaceCloset(Transform geometryTrans, RoomBlueprint room, string label, System.Random random)
@@ -772,10 +907,12 @@ namespace RunAway.Showcase
             }
             Vector3 fullPos = new(closetPos.x, 0.80f, closetPos.z);
             Vector3 fullSize = new(closetSize.x, 1.60f, closetSize.z);
-            BlockNavigation(Cube(label, fullPos, fullSize, CLOSET_COLOR, geometryTrans, true));
-            float halfDepth = Mathf.Abs(frontNormal.x) > 0.5f ? fullSize.x * 0.51f : fullSize.z * 0.51f;
-            Vector3 doorTrimSize = new(Mathf.Abs(frontNormal.x) > 0.5f ? 0.05f : fullSize.x * 0.82f, fullSize.y * 0.82f, Mathf.Abs(frontNormal.z) > 0.5f ? 0.05f : fullSize.z * 0.82f);
-            Cube($"{label} Door", fullPos + frontNormal * halfDepth, doorTrimSize, new Color(0.38f, 0.68f, 0.69f), Root);
+            if (PlaceProp(label, "Wardrobe", closetPos, closetSize, frontNormal, 1.6f, 1.75f, CLOSET_COLOR, geometryTrans) == null)
+            {
+                float halfDepth = Mathf.Abs(frontNormal.x) > 0.5f ? fullSize.x * 0.51f : fullSize.z * 0.51f;
+                Vector3 doorTrimSize = new(Mathf.Abs(frontNormal.x) > 0.5f ? 0.05f : fullSize.x * 0.82f, fullSize.y * 0.82f, Mathf.Abs(frontNormal.z) > 0.5f ? 0.05f : fullSize.z * 0.82f);
+                Cube($"{label} Door", fullPos + frontNormal * halfDepth, doorTrimSize, new Color(0.38f, 0.68f, 0.69f), Root);
+            }
 
             GameObject spotHolderObj = new($"{label} HidingSpot");
             spotHolderObj.transform.SetParent(Root, false);
@@ -1225,10 +1362,32 @@ namespace RunAway.Showcase
 
         public void Dispose()
         {
+            if (Root == null)
+            {
+                return;
+            }
             Root.gameObject.SetActive(false);
-            SURFACE.RemoveData();
-            UnityEngine.Object.Destroy(SURFACE.navMeshData);
+            if (SURFACE != null)
+            {
+                SURFACE.RemoveData();
+                UnityEngine.Object.Destroy(SURFACE.navMeshData);
+            }
             UnityEngine.Object.Destroy(Root.gameObject);
+        }
+
+        public bool IsPlayerSightBlocked(Vector3 origin, Vector3 target)
+        {
+            Vector3 offset = target - origin;
+            Ray ray = new(origin, offset);
+            float distance = offset.magnitude;
+            foreach (Collider blocker in SIGHT_BLOCKERS)
+            {
+                if (blocker.Raycast(ray, out _, distance))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void Wall(float start, float end, float fixedAxis, bool horizontal, Transform parentTrans)
@@ -1236,7 +1395,13 @@ namespace RunAway.Showcase
             float middle = (start + end) * 0.5f;
             Vector3 position = horizontal ? new Vector3(middle, 0.65f, fixedAxis) : new Vector3(fixedAxis, 0.65f, middle);
             Vector3 size = horizontal ? new Vector3(end - start, 1.30f, WALL_THICKNESS) : new Vector3(WALL_THICKNESS, 1.30f, end - start);
-            BlockNavigation(Cube("Wall", position, size, WALL, parentTrans, true));
+            GameObject wallObj = Cube("Wall", position, size, WALL, parentTrans, true);
+            if (ART?.Place("Wall_2m", parentTrans, position - Vector3.up * 0.65f, Quaternion.Euler(0f, horizontal ? 0f : 90f, 0f), new Vector3(end - start, 1.30f, WALL_THICKNESS)) != null)
+            {
+                wallObj.GetComponent<Renderer>().enabled = false;
+            }
+            BlockNavigation(wallObj);
+            SIGHT_BLOCKERS.Add(wallObj.GetComponent<Collider>());
         }
 
         private static void BlockNavigation(GameObject obstacleObj)

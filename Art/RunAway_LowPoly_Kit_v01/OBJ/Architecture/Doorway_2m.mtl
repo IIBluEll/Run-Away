@@ -1,0 +1,20 @@
+newmtl plaster
+Kd 0.8588 0.8235 0.7333
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl walnut
+Kd 0.5216 0.3451 0.2196
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl honey
+Kd 0.7373 0.5098 0.3137
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2

@@ -1,0 +1,34 @@
+newmtl cocoa
+Kd 0.3765 0.2627 0.2000
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl honey
+Kd 0.7373 0.5098 0.3137
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl oakLight
+Kd 0.8980 0.7255 0.5412
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl oak
+Kd 0.8353 0.6510 0.4549
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl walnut
+Kd 0.5216 0.3451 0.2196
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2

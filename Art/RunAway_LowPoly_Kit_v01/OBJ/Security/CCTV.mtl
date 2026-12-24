@@ -1,0 +1,48 @@
+newmtl graphite
+Kd 0.2353 0.2824 0.3176
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl steel
+Kd 0.6196 0.6667 0.6510
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl pale
+Kd 0.9451 0.8824 0.7490
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl ink
+Kd 0.1451 0.1765 0.2235
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl glass
+Kd 0.3373 0.4627 0.5294
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl red
+Kd 0.8000 0.3176 0.3059
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl white
+Kd 0.9490 0.9294 0.8824
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2

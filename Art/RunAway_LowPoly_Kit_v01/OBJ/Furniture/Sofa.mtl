@@ -1,0 +1,41 @@
+newmtl walnut
+Kd 0.5216 0.3451 0.2196
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl darkTeal
+Kd 0.1451 0.3373 0.3529
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl teal
+Kd 0.2196 0.5451 0.5137
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl mint
+Kd 0.5804 0.7882 0.6745
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl pale
+Kd 0.9451 0.8824 0.7490
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl rust
+Kd 0.7647 0.4118 0.2627
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2

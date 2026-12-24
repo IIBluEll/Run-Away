@@ -1,0 +1,424 @@
+[
+  {
+    "id": "Player",
+    "label": "Intruder",
+    "group": "Characters",
+    "dimensions": [
+      1.31,
+      1.708,
+      0.393
+    ],
+    "triangles": 2000,
+    "parts": [
+      "Torso",
+      "UpperArm_R",
+      "Forearm_R",
+      "Hand_R",
+      "Thigh_R",
+      "Shin_R",
+      "Foot_R",
+      "UpperArm_L",
+      "Forearm_L",
+      "Hand_L",
+      "Thigh_L",
+      "Shin_L",
+      "Foot_L",
+      "Head"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Civilian",
+    "label": "Resident",
+    "group": "Characters",
+    "dimensions": [
+      1.31,
+      1.704,
+      0.319
+    ],
+    "triangles": 2316,
+    "parts": [
+      "Torso",
+      "UpperArm_R",
+      "Forearm_R",
+      "Hand_R",
+      "Thigh_R",
+      "Shin_R",
+      "Foot_R",
+      "UpperArm_L",
+      "Forearm_L",
+      "Hand_L",
+      "Thigh_L",
+      "Shin_L",
+      "Foot_L",
+      "Head"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Guard",
+    "label": "Private guard",
+    "group": "Characters",
+    "dimensions": [
+      1.31,
+      1.741,
+      0.325
+    ],
+    "triangles": 2500,
+    "parts": [
+      "Torso",
+      "UpperArm_R",
+      "Forearm_R",
+      "Hand_R",
+      "Thigh_R",
+      "Shin_R",
+      "Foot_R",
+      "UpperArm_L",
+      "Forearm_L",
+      "Hand_L",
+      "Thigh_L",
+      "Shin_L",
+      "Foot_L",
+      "Head"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Police",
+    "label": "Police officer",
+    "group": "Characters",
+    "dimensions": [
+      1.31,
+      1.741,
+      0.325
+    ],
+    "triangles": 2500,
+    "parts": [
+      "Torso",
+      "UpperArm_R",
+      "Forearm_R",
+      "Hand_R",
+      "Thigh_R",
+      "Shin_R",
+      "Foot_R",
+      "UpperArm_L",
+      "Forearm_L",
+      "Hand_L",
+      "Thigh_L",
+      "Shin_L",
+      "Foot_L",
+      "Head"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Drawer",
+    "label": "Movable dresser",
+    "group": "Furniture",
+    "dimensions": [
+      0.96,
+      0.862,
+      0.572
+    ],
+    "triangles": 1140,
+    "parts": [
+      "Cabinet",
+      "Slide_Tray"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Wardrobe",
+    "label": "Hiding wardrobe",
+    "group": "Furniture",
+    "dimensions": [
+      0.942,
+      1.784,
+      0.698
+    ],
+    "triangles": 1360,
+    "parts": [
+      "Carcass",
+      "Left_Hinge",
+      "Right_Hinge"
+    ],
+    "base": 0
+  },
+  {
+    "id": "TV_Console",
+    "label": "TV and console",
+    "group": "Furniture",
+    "dimensions": [
+      1.66,
+      1.19,
+      0.545
+    ],
+    "triangles": 1090,
+    "parts": [
+      "Media_Console",
+      "Television"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Bed",
+    "label": "Bed and bedding",
+    "group": "Furniture",
+    "dimensions": [
+      1.48,
+      0.82,
+      2.087
+    ],
+    "triangles": 780,
+    "parts": [
+      "Frame",
+      "Mattress",
+      "Duvet"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Kitchen_Sink",
+    "label": "Kitchen sink cabinet",
+    "group": "Furniture",
+    "dimensions": [
+      1.533,
+      1.118,
+      0.709
+    ],
+    "triangles": 1178,
+    "parts": [
+      "Cabinet",
+      "Counter"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Trophy",
+    "label": "Gold trophy",
+    "group": "Loot",
+    "dimensions": [
+      0.378,
+      0.365,
+      0.215
+    ],
+    "triangles": 652,
+    "parts": [
+      "Trophy"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Wall_2m",
+    "label": "Low wall 2 m",
+    "group": "Architecture",
+    "dimensions": [
+      2,
+      1.127,
+      0.222
+    ],
+    "triangles": 240,
+    "parts": [
+      "Wall"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Doorway_2m",
+    "label": "Doorway 2 m",
+    "group": "Architecture",
+    "dimensions": [
+      2,
+      1.23,
+      0.253
+    ],
+    "triangles": 540,
+    "parts": [
+      "Frame"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Entry_Door",
+    "label": "Main entrance door",
+    "group": "Architecture",
+    "dimensions": [
+      1.024,
+      1.108,
+      0.153
+    ],
+    "triangles": 420,
+    "parts": [
+      "Door_Hinge"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Service_Door",
+    "label": "Secondary exit door",
+    "group": "Architecture",
+    "dimensions": [
+      1.024,
+      1.108,
+      0.153
+    ],
+    "triangles": 420,
+    "parts": [
+      "Door_Hinge"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Display_Stand",
+    "label": "Valuable display stand",
+    "group": "Furniture",
+    "dimensions": [
+      0.697,
+      0.9,
+      0.586
+    ],
+    "triangles": 300,
+    "parts": [
+      "Stand",
+      "Display_Pad"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Bookcase",
+    "label": "Study bookcase",
+    "group": "Furniture",
+    "dimensions": [
+      0.964,
+      1.413,
+      0.439
+    ],
+    "triangles": 1080,
+    "parts": [
+      "Bookcase"
+    ],
+    "base": 0
+  },
+  {
+    "id": "CCTV",
+    "label": "Security camera",
+    "group": "Security",
+    "dimensions": [
+      0.22,
+      0.214,
+      0.445
+    ],
+    "triangles": 428,
+    "parts": [
+      "Mount",
+      "Camera_Head"
+    ],
+    "base": 0.039
+  },
+  {
+    "id": "Gem",
+    "label": "Loot gemstone",
+    "group": "Loot",
+    "dimensions": [
+      0.312,
+      0.251,
+      0.265
+    ],
+    "triangles": 264,
+    "parts": [
+      "Gem"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Sofa",
+    "label": "Living-room sofa",
+    "group": "Furniture",
+    "dimensions": [
+      1.84,
+      0.876,
+      0.802
+    ],
+    "triangles": 840,
+    "parts": [
+      "Frame"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Safe",
+    "label": "Floor safe",
+    "group": "Security",
+    "dimensions": [
+      0.62,
+      0.712,
+      0.644
+    ],
+    "triangles": 436,
+    "parts": [
+      "Safe_Body",
+      "Safe_Door"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Table",
+    "label": "Dining table",
+    "group": "Furniture",
+    "dimensions": [
+      1.62,
+      0.806,
+      0.9
+    ],
+    "triangles": 420,
+    "parts": [
+      "Table"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Floor_Timber_2m",
+    "label": "Timber floor 2 m",
+    "group": "Architecture",
+    "dimensions": [
+      2,
+      0.061,
+      2
+    ],
+    "triangles": 660,
+    "parts": [
+      "Floor"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Floor_Tile_2m",
+    "label": "Ceramic floor 2 m",
+    "group": "Architecture",
+    "dimensions": [
+      2,
+      0.061,
+      2
+    ],
+    "triangles": 1020,
+    "parts": [
+      "Floor"
+    ],
+    "base": 0
+  },
+  {
+    "id": "Floor_Hall_2m",
+    "label": "Hall floor 2 m",
+    "group": "Architecture",
+    "dimensions": [
+      2,
+      0.064,
+      2
+    ],
+    "triangles": 240,
+    "parts": [
+      "Floor"
+    ],
+    "base": 0
+  }
+]

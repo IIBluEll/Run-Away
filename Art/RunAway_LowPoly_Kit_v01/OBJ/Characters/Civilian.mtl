@@ -1,0 +1,69 @@
+newmtl rust
+Kd 0.7647 0.4118 0.2627
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl brick
+Kd 0.5294 0.2824 0.2078
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl pale
+Kd 0.9451 0.8824 0.7490
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl sienna
+Kd 0.6627 0.4118 0.2627
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl skinB
+Kd 0.8980 0.6824 0.5255
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl olive
+Kd 0.4510 0.4941 0.3373
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl oak
+Kd 0.8353 0.6510 0.4549
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl sole
+Kd 0.1255 0.1529 0.1922
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl salt
+Kd 0.5765 0.5725 0.5451
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
+
+newmtl hair
+Kd 0.2902 0.2196 0.1961
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+illum 2
